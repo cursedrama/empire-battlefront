@@ -48,8 +48,15 @@ double rankMotion(const Candidate& c) {
     double magnitude=std::min({norm(c.a),norm(c.b),norm(c.c),norm(c.d)});
     double weakest=std::min({firstLen,secondLen,reverseLen});
     double ratio=std::min(secondLen,reverseLen)/std::max(secondLen,reverseLen);
-    // A score, not proof: penalize normalized/Boolean data and favor continuous world-sized motion.
-    return 10*(-reversal)+6*orthogonality+4*ratio+4*std::log10(1+magnitude)+4*std::log10(1+weakest);
+    // Browser reference observations place two horizontal coordinates in the hundreds/thousands.
+    // This is a soft preference, not a native coordinate-system or scale assumption.
+    const auto inWorldRange=[](const Vec& v){
+        unsigned axes=0; for(float x:v) if(std::abs(x)>=100 && std::abs(x)<=5000) axes++;
+        return axes>=2 && norm(v)<10000;
+    };
+    const double referenceBonus=inWorldRange(c.a)&&inWorldRange(c.b)&&inWorldRange(c.c)&&inWorldRange(c.d)?15:0;
+    // Cap magnitude bonuses to avoid overranking unrelated enormous numeric values.
+    return 10*(-reversal)+6*orthogonality+4*ratio+4*std::log10(1+std::min(magnitude,5000.0))+4*std::log10(1+std::min(weakest,500.0))+referenceBonus;
 }
 bool readable(HANDLE process, uintptr_t base, size_t size, std::vector<unsigned char>& b) {
     b.resize(size); SIZE_T n=0;
