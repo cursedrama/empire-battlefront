@@ -18,4 +18,9 @@ npm start
 
 See [architecture](docs/architecture.md) for ownership, rendering, native integration and milestones. The demo runs mock RTS and action adapters over a real Windows named pipe. Native DLL adapters have not yet been implemented or validated.
 
+## Native read-only development probe
+
+The [native probe guide](docs/native-probe.md) documents the pinned executable builds, x86/x64 compilation and synthetic cross-process coordinate tests. Run `tools/build-native.ps1` from PowerShell to compile both probes. The game inspection wrapper checks the installed executable identity before attempting live read-only inspection. No real unit or camera position offsets have been validated yet.
+
 Only use offline single-player installations. Do not attach to online sessions. No executable modifications, offsets, or game assets are included.
+
