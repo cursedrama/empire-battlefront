@@ -18,6 +18,14 @@ foreach ($arch in @('x86','x64')) {
         if ($LASTEXITCODE -ne 0) { throw "Native $arch self-test failed." }
         & .\probe.exe --cross-process-test
         if ($LASTEXITCODE -ne 0) { throw "Native $arch cross-process test failed." }
+        if ($arch -eq 'x64') {
+            $cameraSource = Join-Path $root 'native\camera_scan.cpp'
+            $cameraCommand = 'call "' + $dev + '" -arch=x64 -host_arch=x64 && cl /nologo /std:c++17 /EHsc /W4 /O2 /Fe:camera_scan.exe "' + $cameraSource + '"'
+            & cmd.exe /d /c $cameraCommand
+            if ($LASTEXITCODE -ne 0) { throw 'Camera scanner build failed.' }
+            & .\camera_scan.exe --self-test
+            if ($LASTEXITCODE -ne 0) { throw 'Camera scanner self-test failed.' }
+        }
     } finally { Pop-Location }
 }
 
