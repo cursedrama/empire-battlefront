@@ -1,0 +1,9 @@
+node_modules/
+build/
+runtime/
+*.local.json
+*.dll
+*.exe
+*.pdb
+*.dmp
+*.log
