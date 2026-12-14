@@ -18,3 +18,9 @@ References: [camera configuration parser](https://github.com/Glenn332/Empire-At-
 
 A live browser land-skirmish inspection confirmed Z-up, horizontal positions in the hundreds/thousands of world units, and a camera distance of 460 at the observed zoom. The scanner now softly favors candidates with two horizontal-like components in that magnitude range while retaining other candidates. Those observations are not native offsets or proof that the two coordinate conventions match.
 
+## Matching native camera candidate
+
+A subsequent live scan returned 785 candidates, including several duplicates whose initial height matched the browser camera to three decimal places (536.771). Several candidates retained that height through pans; others changed sign, suggesting different transform conventions or cached rendering matrices. This is strong but not conclusive evidence. Session addresses are deliberately not committed as offsets.
+
+The read-only camera watcher accepts up to eight session candidate addresses and samples each through stationary, pan, zoom and rotation/return stages. It also checks the preceding 12 floats plus the candidate XYZ and following float for an orthonormal affine 4x4 matrix (translation at indices 12-14). A valid matrix is evidence of a camera/world transform, not proof of the authoritative camera object. Build with tools/build-native.ps1, then use tools/watch-foc-camera.ps1 from normal PowerShell with the verified game root and candidate Addresses array from the same live session. Restarting the game invalidates the candidate addresses.
+
