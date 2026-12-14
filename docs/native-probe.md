@@ -28,7 +28,13 @@ Launch the game manually, offline single-player only. Then run:
 
 This validates process architecture, main module and in-memory PE header through query/read-only access. It does not read gameplay state, assets or source and does not yet link with the coordinator. The returned module base is process-specific (ASLR); it is not a stable gameplay pointer.
 
+## Live verification
+
+The first Forces of Corruption offline process inspection succeeded (x64, main module and in-memory PE header verified). Battlefront II live inspection is still pending. Camera and unit positions remain unverified.
+
 ## Next gate
+
+See [camera discovery](camera-discovery.md) for the controlled camera-motion candidate scanner.
 
 Identify camera and controlled/selected unit position fields in reproducible offline observations. A candidate must follow multiple independent movements, survive restart through module-relative or pointer-chain resolution, distinguish camera from actual unit position and pass finite/range checks. Do not add guessed offsets. Only after validation add a narrow telemetry adapter.
 
