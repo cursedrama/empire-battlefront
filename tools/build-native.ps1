@@ -25,6 +25,12 @@ foreach ($arch in @('x86','x64')) {
             if ($LASTEXITCODE -ne 0) { throw 'Camera scanner build failed.' }
             & .\camera_scan.exe --self-test
             if ($LASTEXITCODE -ne 0) { throw 'Camera scanner self-test failed.' }
+            $watchSource = Join-Path $root 'native\camera_watch.cpp'
+            $watchCommand = 'call "' + $dev + '" -arch=x64 -host_arch=x64 && cl /nologo /std:c++17 /EHsc /W4 /O2 /Fe:camera_watch.exe "' + $watchSource + '"'
+            & cmd.exe /d /c $watchCommand
+            if ($LASTEXITCODE -ne 0) { throw 'Camera watcher build failed.' }
+            & .\camera_watch.exe --self-test
+            if ($LASTEXITCODE -ne 0) { throw 'Camera watcher self-test failed.' }
         }
     } finally { Pop-Location }
 }
