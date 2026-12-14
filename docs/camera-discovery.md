@@ -16,3 +16,5 @@ The browser edition reconstructs the tactical camera using the original `Tactica
 
 References: [camera configuration parser](https://github.com/Glenn332/Empire-At-War-Browser-Edition/blob/main/public/js/game/tacticalcameradata.js), [land camera implementation](https://github.com/Glenn332/Empire-At-War-Browser-Edition/blob/main/public/js/game/landgame.js), [chase camera](https://github.com/Glenn332/Empire-At-War-Browser-Edition/blob/main/public/js/game/chaseview.js).
 
+A live browser land-skirmish inspection confirmed Z-up, horizontal positions in the hundreds/thousands of world units, and a camera distance of 460 at the observed zoom. The scanner now softly favors candidates with two horizontal-like components in that magnitude range while retaining other candidates. Those observations are not native offsets or proof that the two coordinate conventions match.
+
