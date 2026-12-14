@@ -31,6 +31,12 @@ foreach ($arch in @('x86','x64')) {
             if ($LASTEXITCODE -ne 0) { throw 'Camera watcher build failed.' }
             & .\camera_watch.exe --self-test
             if ($LASTEXITCODE -ne 0) { throw 'Camera watcher self-test failed.' }
+            $refsSource = Join-Path $root 'native\camera_refs.cpp'
+            $refsCommand = 'call "' + $dev + '" -arch=x64 -host_arch=x64 && cl /nologo /std:c++17 /EHsc /W4 /O2 /Fe:camera_refs.exe "' + $refsSource + '"'
+            & cmd.exe /d /c $refsCommand
+            if ($LASTEXITCODE -ne 0) { throw 'Camera reference scanner build failed.' }
+            & .\camera_refs.exe --self-test
+            if ($LASTEXITCODE -ne 0) { throw 'Camera reference scanner self-test failed.' }
         }
     } finally { Pop-Location }
 }
