@@ -23,15 +23,15 @@ The installed Battlefront II executable is PE x86 (32-bit). The installed Empire
 
 Control plane: UTF-8 newline-delimited JSON, version 1, local named pipe. Use fixed-width binary packets/shared memory later if profiling shows a need; no cross-process pointers or native-sized struct fields. One writer per ring or slot, monotonic sequence numbers, explicit little-endian layout and versioning. Transport is separate from native hooks. The development pipe is not an authentication boundary; restrict it to the current user and authenticate the session before any native integration.
 
-Coordinates: bridge uses metres, Y-up, right-handed coordinates, radians. Calibrate scale, handedness, world origin and rotation empirically for each engine. No raw cross-engine positions before calibration.
+FoC observations suggest Z is vertical. The proposed bridge convention uses metres, Y-up, right-handed coordinates, radians. Calibrate scale, handedness, world origin and rotation empirically for each engine. No raw cross-engine positions before calibration.
 
 Rendering: Minecraft Ring demonstrates runtime collision proxies and depth compositing. First prove host/guest coordinate agreement in separate windows, then investigate geometry query and camera hooks. Candidate final architecture is host-rendered world plus guest player layer, aligned camera and depth-aware compositing. Native graphics API/device capabilities are not yet verified; no assumption of direct texture sharing. A fallback CPU transfer is a diagnostic, not a production renderer.
 
 ## Milestones / gates
 
 0. Transport & lifecycle (this commit): mock adapters identify by role within a local test session (not authentication), single lease, sequence checks, disconnect revoke. No real games connected.
-1. Read-only native probes (in progress): x86/x64 builds and synthetic cross-process position reads pass; executable identities pinned. Live game process inspection, camera and unit state observation still pending. Stop on unknown build. See [native probe guide](native-probe.md).
-2. Live telemetry: both native adapters connect independently; observe position and orientation at a stable cadence. No writes into game state.
+1. Read-only native probes (in progress): x86/x64 builds and synthetic cross-process position reads pass; executable identities pinned. The FoC process check passed. Local camera position discovery passed movement and zoom tests on two maps, with one unsuccessful restart. See [camera tests](camera-discovery.md). Unit tracking and live Battlefront II inspection remain open. Stop on unknown build. See [native probe guide](native-probe.md).
+2. Live telemetry (planned). First stream FoC position samples with timestamps and a validity flag to the coordinator. Pause publication on stale or ambiguous samples. Validate orientation and Battlefront II telemetry independently before synchronizing the engines.
 3. Handoff: host grants one existing player-owned soldier, disables its AI, validates movement proposals and resumes AI on disconnect. Use a small original test scenario.
 4. Collision: host query service and guest collision proxy approximation; verify floor, wall, slope and scale. Maintain one canonical transform.
 5. Rendering: synchronize cameras; demonstrate separate layers, then correct depth ordering. Profile CPU/GPU and latency.
