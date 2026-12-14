@@ -1,17 +1,17 @@
 # Architecture decision record — 001
 
-Status: proposed architecture, validated transport prototype only.
+Status: gameplay direction confirmed; architecture proposed, validated transport prototype only.
 
 ## Native target
 
-The installed Battlefront II executable is PE x86 (32-bit). The installed Empire at War base and expansion StarWarsG.exe executables are PE x64 (64-bit). A single in-process DLL cannot serve both. Target separate x86 and x64 adapters, initially the expansion engine after confirming the user's intended edition. Pin executable hashes for each supported build; fail closed on unknown versions. Do not alter game files or start network play. The browser ports are useful architecture references, not runtime dependencies.
+The installed Battlefront II executable is PE x86 (32-bit). The installed Empire at War base and expansion StarWarsG.exe executables are PE x64 (64-bit). A single in-process DLL cannot serve both. Target separate x86 and x64 adapters, with Forces of Corruption as the confirmed initial RTS host. Pin executable hashes for each supported build; fail closed on unknown versions. Do not alter game files or start network play. The browser ports are useful architecture references, not runtime dependencies.
 
 ## Ownership
 
-- RTS host owns battlefield geometry, units, AI, objectives and authoritative simulation.
+- RTS host owns battlefield geometry, units, AI, objectives and authoritative simulation. The simulation remains live during possession, including resource production, reinforcement arrivals and other units' AI.
 - Action guest owns local input, camera, player motion proposal and player presentation.
 - Coordinator owns session lifecycle, handoff token and message routing; it does not simulate either game.
-- RTS host approves control of an existing unit and suspends that unit's AI during the lease. Guest sends movement/input proposals; host validates and publishes authoritative unit position. Release, death or disconnect restores RTS control.
+- RTS host approves possession of an existing friendly infantry unit selected from the RTS view (not a newly spawned player entity) and suspends only that unit's AI during the lease. Guest sends movement/input proposals; host validates and publishes authoritative unit position. Release, death or disconnect restores RTS control.
 - Damage and other gameplay events ultimately need one authoritative host implementation with deduplication, not two independent simulations of the same entity.
 - Start with one unit and a small original test scene. Do not translate or reproduce proprietary game assets.
 
@@ -37,9 +37,15 @@ Rendering: Minecraft Ring demonstrates runtime collision proxies and depth compo
 5. Rendering: synchronize cameras; demonstrate separate layers, then correct depth ordering. Profile CPU/GPU and latency.
 6. Gameplay: proxy lifecycle, event deduplication, death/respawn and RTS command handback. Only then expand scenarios.
 
+## Confirmed gameplay direction
+
+- Native Forces of Corruption host, native Battlefront II (2005) guest, offline single-player first.
+- The player temporarily possesses an existing friendly infantry unit in third person; the remainder of the RTS simulation continues uninterrupted.
+- Returning to RTS mode relinquishes possession and restores normal unit control. If the selected unit dies, the host ends the lease; the original unit must not be recreated by the bridge.
+
 ## Open design decisions
 
-- Which Empire at War edition and offline test setup?
+- Offline test scenario and precise selection/return controls.
 - Native SDK/toolchain and supported build hashes.
 - Whether to render the guest's character layer or represent the controlled unit entirely through the host.
 - How to expose collision and camera data in each original engine.
