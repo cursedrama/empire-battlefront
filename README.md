@@ -20,7 +20,7 @@ See [architecture](docs/architecture.md) for ownership, rendering, native integr
 
 ## Native read-only development probe
 
-The [native probe guide](docs/native-probe.md) documents the pinned executable builds, x86/x64 compilation and synthetic cross-process coordinate tests. Run `tools/build-native.ps1` from PowerShell to compile both probes. The game inspection wrapper checks the installed executable identity before attempting live read-only inspection. No real unit or camera position offsets have been validated yet.
+The [native probe guide](docs/native-probe.md) documents the pinned executable builds, x86/x64 compilation and synthetic cross-process coordinate tests. Run `tools/build-native.ps1` from PowerShell to compile both probes. The game inspection wrapper checks the installed executable identity before attempting live read-only inspection. The local development watcher identified camera XYZ candidates on Alderaan and Polus. One restart yielded no pair. See [test results and limitations](docs/camera-discovery.md). Camera orientation, unit tracking and live delivery to the coordinator remain open.
 
-Only use offline single-player installations. Do not attach to online sessions. No executable modifications, offsets, or game assets are included.
+Only use offline single-player installations. Do not attach to online sessions. The probes leave game files unchanged.
 
