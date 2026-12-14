@@ -1,6 +1,6 @@
-# Architecture decision record — 001
+# Architecture decision record - 001
 
-Status: gameplay direction confirmed; architecture proposed, validated transport prototype only.
+Status: gameplay direction confirmed; transport prototype and x86/x64 native read-only fixture tests validated. Live game telemetry is pending.
 
 ## Native target
 
@@ -30,7 +30,7 @@ Rendering: Minecraft Ring demonstrates runtime collision proxies and depth compo
 ## Milestones / gates
 
 0. Transport & lifecycle (this commit): mock adapters identify by role within a local test session (not authentication), single lease, sequence checks, disconnect revoke. No real games connected.
-1. Read-only native probes: document process architecture, build identity, safe offline launch, camera and unit state observation. Establish reproducible debugger observations on the user's installed copy. Stop on unknown build.
+1. Read-only native probes (in progress): x86/x64 builds and synthetic cross-process position reads pass; executable identities pinned. Live game process inspection, camera and unit state observation still pending. Stop on unknown build. See [native probe guide](native-probe.md).
 2. Live telemetry: both native adapters connect independently; observe position and orientation at a stable cadence. No writes into game state.
 3. Handoff: host grants one existing player-owned soldier, disables its AI, validates movement proposals and resumes AI on disconnect. Use a small original test scenario.
 4. Collision: host query service and guest collision proxy approximation; verify floor, wall, slope and scale. Maintain one canonical transform.
@@ -51,3 +51,4 @@ Rendering: Minecraft Ring demonstrates runtime collision proxies and depth compo
 - How to expose collision and camera data in each original engine.
 
 References: [Minecraft Ring](https://github.com/siddoff/Minecraft-Ring), [SWBF2O](https://github.com/adesas/swbf2o), [Empire at War Browser Edition](https://github.com/Glenn332/Empire-At-War-Browser-Edition). No upstream source code copied.
+
