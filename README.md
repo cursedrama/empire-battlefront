@@ -4,7 +4,7 @@ Experimental, offline-only interoperability research for two separately installe
 
 ## Goal
 
-A real-time RTS simulation with a third-person controlled soldier inhabiting the same battlefield. The first milestone is a native-engine integration proof of concept, not a playable crossover yet.
+The confirmed target is the original Windows Forces of Corruption engine as the RTS host and Battlefront II (2005) as the action guest. Select an existing friendly infantry unit in the RTS battle and temporarily possess it in third person. The RTS simulation, including AI, resource production and reinforcements, continues in real time during possession. The first milestone is a native-engine integration proof of concept, not a playable crossover yet.
 
 ## Quick start (bridge simulator)
 
