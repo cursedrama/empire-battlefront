@@ -1,15 +1,15 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="/icon.svg"><title>Empire Battlefront · Camera diagnostics</title><link rel="stylesheet" href="style.css">
 <body><header><div><b class="mark">◈</b> EMPIRE <strong>BATTLEFRONT</strong> <span class="muted"> / &nbsp; DIAGNOSTICS</span></div><small id="link">CONNECTING</small></header>
-<main><section class="row title"><div><small>FORCES OF CORRUPTION &nbsp; / &nbsp; X64</small><h1>Camera telemetry</h1></div><div class="buttons"><button id="replay">Replay trace</button><button id="fixture">Gap test</button><button id="pose-fixture">Pose test</button><button id="heading">Calibrate</button><button id="controller" class="primary">Direct capture</button><button id="stream">▶ Start capture</button><button id="stop" disabled>■ Stop</button></div></section>
+<main><section class="row title"><div><small>FORCES OF CORRUPTION &nbsp; / &nbsp; X64</small><h1>Camera telemetry</h1></div><div class="buttons"><button id="replay">Replay trace</button><button id="fixture">Gap test</button><button id="pose-fixture">Pose test</button><button id="heading">Calibrate</button><button id="controller" class="primary">Resume direct capture</button><button id="stream">▶ Manual discovery</button><button id="stop" disabled>■ Stop</button></div></section>
 <section class="bar row"><div><b id="status"></b> <span id="hint"></span></div><button class="primary" id="next" hidden>Sample now ↵</button></section>
 <div class="layout"><div class="left">
 <article><div class="row"><h2>Position history</h2><small id="source"></small></div>
 <div class="coords"><div>X <b id="x"></b></div><div>Y <b id="y"></b></div><div>Z <b id="z"></b></div></div>
 <canvas id="plot" height="280"></canvas>
-<div class="row legend"><span>━━ XY path &nbsp; <em>━━ Z height</em></span><span id="time"></span></div>
+<div class="row legend"><span>━━ XY path &nbsp; <em>━━ Z height</em></span><span>Continuous capture</span></div>
 <input type="range" id="seek" min="0" max="29" value="29" aria-label="Trace frame">
 <div class="metrics"><div>Accepted<b id="accepted"></b></div><div>Rate<b id="rate"></b></div><div>Longest gap<b id="gap"></b></div><div>Sequence<b id="seq"></b></div></div></article>
-<article><h2>Controller pose</h2><div class="metrics"><div>Raw rotation (deg)<b id="rawRotation">-</b></div><div>Look bearing (deg)<b id="bearing">-</b></div><div>Look pitch (deg)<b id="pitch">-</b></div><div>Focus distance<b id="distance">-</b></div><div>Zoom<b id="zoom">-</b></div><div>Zoom target<b id="zoomTarget">-</b></div><div>Focus XYZ<b id="focus">-</b></div></div><p>Bearing and pitch are derived from eye to focus. Render roll and FOV are unverified.</p></article><article><div class="row"><h2>Discovery</h2><small id="pid"></small></div><p id="stages"></p><div id="addresses"></div></article>
+<article><h2>Controller pose</h2><div class="metrics"><div>Raw rotation (deg)<b id="rawRotation">-</b></div><div>Look bearing (deg)<b id="bearing">-</b></div><div>Look pitch (deg)<b id="pitch">-</b></div><div>Focus distance<b id="distance">-</b></div><div>Zoom<b id="zoom">-</b></div><div>Zoom target<b id="zoomTarget">-</b></div><div>Focus XYZ<b id="focus">-</b></div><div>Controller pitch (deg)<b id="pitchRaw">-</b></div><div>Controller distance<b id="distanceRaw">-</b></div><div>Controller FOV (deg)<b id="fovRaw">-</b></div></div><p>Look bearing and pitch are derived from eye to focus. Controller pitch, distance and FOV are identified from debug symbols and retail code; live validation pending. Render FOV can differ with aspect ratio.</p></article><article><div class="row"><h2>Discovery</h2><small id="pid"></small></div><p id="stages"></p><div id="addresses"></div></article>
 <article><div class="row"><h2>Session log</h2><button id="save">Export JSON ↓</button></div><pre id="log"></pre></article>
 </div><aside>
 <article><div class="row"><h2>Native camera control</h2><small id="controlStatus">READY</small></div>
@@ -17,15 +17,28 @@
 <input type="range" id="zoomSlider" min="0" max="1" step="0.01" value="0.65" aria-label="Desired zoom">
 <div class="buttons"><button id="applyZoom" class="primary" disabled>Apply zoom</button><button id="copyZoom">Use current target</button><button id="testZoom">Test fixture</button></div>
 <p id="controlHint">One native engine call per Apply. A brief debugger attach can cause stutter. Use only in offline land battles. After applying, return to FoC so camera updates continue. Keep the panel open until cleanup completes.</p>
-<p>Focus and rotation editing are pending. Direct capture can run during a zoom command.</p></article>
+<p>Direct capture can run while native control is active.</p></article>
+<article><h2>Interactive free camera</h2>
+<p>Independent rendering pose. The normal RTS controller keeps updating underneath.</p>
+<form id="freePose"><fieldset id="poseFields">
+<label>Eye X<input id="freeX" type="number" min="-100000" max="100000" step="any" required value="2626.07"></label>
+<label>Eye Y<input id="freeY" type="number" min="-100000" max="100000" step="any" required value="3243.06"></label>
+<label>Eye Z<input id="freeZ" type="number" min="-100000" max="100000" step="any" required value="398.294"></label>
+<label>Look bearing (deg)<input id="freeBearing" type="number" min="-360" max="360" step="any" required value="90"></label>
+<label>Look pitch (deg)<input id="freePitch" type="number" min="-89" max="89" step="any" required value="-20"></label>
+<label>Roll (deg)<input id="freeRoll" type="number" min="-180" max="180" step="any" required value="0"></label>
+<label>Preview seconds<input id="freeSeconds" type="number" min="1" max="15" step="1" required value="8"></label>
+</fieldset></form>
+<div class="buttons"><button id="startFree" class="primary" disabled>Start free camera</button><button id="stopFree" disabled>Exit free camera</button><button id="copyPose">Use current pose</button></div>
+<div class="buttons"><button id="applyPose" disabled>Timed preview</button><button id="testFreePose">Test interactive fixture</button></div>
+<p id="poseHint">Start free camera and switch to FoC. With Num Lock on, numpad 8/2 moves forward/back, 4/6 strafes, 9/3 moves vertically, 7/1 turns, */ tilts and decimal/0 rolls. Edit any pose value in the panel for live updates. Exit free camera restores the RTS camera. The telemetry graph shows the underlying RTS controller.</p></article>
 <article><div class="row"><h2>Acquisition</h2><button id="reset">Reset</button></div>
 <form id="settings"><fieldset id="controls">
-<label>Samples<input id="frames" type="number" value="600" min="20" max="12000"></label>
 <label>Interval · ms<input id="interval" type="number" value="50" min="20" max="250"></label>
 <label>Settle tolerance<input id="stability" type="number" value="0.05" min=".001" max="1" step=".001"></label>
 <label>Pair tolerance<input id="pair" type="number" value="0.02" min=".001" max="1" step=".001"></label>
 <label>Stale after · ms<input id="timeout" type="number" value="500" min="300" max="5000"></label>
-</fieldset></form><p id="estimate"></p><p>Applies to the next live run. Settle and pair tolerance apply only to manual discovery. Offline skirmishes only. Telemetry is read-only.</p></article>
+</fieldset></form><p id="estimate"></p><p>Continuous capture until Stop or game exit. Latest 12,000 samples retained for export. Settings apply to the next run. Settle and pair tolerance apply only to manual discovery. Offline skirmishes only. Telemetry is read-only.</p></article>
 <article><div class="row"><h2>Planar calibration</h2><small id="origin">REFERENCE</small></div>
 <canvas id="compass" height="155"></canvas>
 <label>Right angle · °<input id="yaw" type="number" value="58.7495" min="-180" max="180" step="any"></label>
@@ -34,6 +47,11 @@
 <output id="result"></output><p>Fixed XY projection in FoC units. Recalibrate after rotation. Direct capture updates the compass from the eye/focus vector. Manual angles remain editable when stopped.</p></article>
 <article><h2>Reference</h2><p>StarWarsG.exe · x64<br>Pair gap &nbsp; 0x1E610<br>Historical page offset &nbsp; 0x730<br>Battlefront II · x86 · disconnected</p></article>
 </aside></div></main><script type="module" src="ui.mjs"></script></body></html>
+
+
+
+
+
 
 
 

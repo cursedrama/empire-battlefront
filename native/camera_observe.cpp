@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <array>
 #include <cstring>
+#include <sstream>
+#include <locale>
 #include <cstdlib>
 #include <cwchar>
 #include <iostream>
@@ -16,6 +18,7 @@
 #include <thread>
 #include <vector>
 #include "camera_hook_host.hpp"
+#include "render_observe.hpp"
 #pragma comment(lib,"user32.lib")
 
 struct Handle {
@@ -48,6 +51,181 @@ class Observer {
     std::map<DWORD,Slot> slots_;
     std::map<std::pair<DWORD,uintptr_t>,Count> counts_;
     unsigned skipped_=0,errors_=0;
+    bool renderMode_=false,renderPreview_=false,previewRestored_=false,previewAbort_=false;
+    bool interactive_=false,interactiveStopping_=false;
+    ULONGLONG interactiveStopAt_=0,lastInputPoll_=0;
+    unsigned revision_=1,appliedRevision_=0;
+    float interactivePose_[6]{};
+    ULONGLONG lastKeyTick_=0,lastPoseReport_=0;
+    bool keyMoving_=false;
+    void moveInteractive(ULONGLONG now){
+        if(fixture_||!previewUntil_)return;
+        DWORD foregroundPid=0;GetWindowThreadProcessId(GetForegroundWindow(),&foregroundPid);
+        const float dt=lastKeyTick_?float((now-lastKeyTick_)<100?now-lastKeyTick_:100)/1000.f:0.f;
+        lastKeyTick_=now;
+        if(foregroundPid!=pid_){keyMoving_=false;return;}
+        auto key=[](int v){return (GetAsyncKeyState(v)&0x8000)!=0?1.f:0.f;};
+        const float forward=key(VK_NUMPAD8)-key(VK_NUMPAD2),right=key(VK_NUMPAD6)-key(VK_NUMPAD4),up=key(VK_NUMPAD9)-key(VK_NUMPAD3);
+        const float yaw=key(VK_NUMPAD7)-key(VK_NUMPAD1),pitch=key(VK_MULTIPLY)-key(VK_DIVIDE),roll=key(VK_DECIMAL)-key(VK_NUMPAD0);
+        bool moving=forward||right||up||yaw||pitch||roll;
+        if(!moving){keyMoving_=false;return;}
+        keyMoving_=true;
+        auto v=interactivePose_;
+        const float speed=300.f*dt,turn=75.f*dt;
+        for(int axis=0;axis<3;++axis)v[axis]+=speed*(right*previewMatrix_[axis*4]-forward*previewMatrix_[axis*4+2]+(axis==2?up:0));
+        for(int axis=0;axis<3;++axis)v[axis]=(std::max)(-100000.f,(std::min)(100000.f,v[axis]));
+        v[3]=std::remainder(v[3]+yaw*turn,360.f);v[4]=(std::max)(-89.f,(std::min)(89.f,v[4]+pitch*turn));v[5]=std::remainder(v[5]+roll*turn,360.f);
+        previewMatrix_=makeRenderMatrix(v[0],v[1],v[2],v[3],v[4],v[5]);++revision_;
+    }
+    std::string inputBuffer_;
+    HANDLE inputPipe_=nullptr;
+    uintptr_t previewController_=0;
+    void stopInteractive(){
+        if(!interactiveStopping_){interactiveStopping_=true;interactiveStopAt_=GetTickCount64();std::cout<<"Free camera stopping.\n"<<std::flush;}
+    }
+    void pollInteractive(){
+        if(!interactive_)return;
+        auto now=GetTickCount64();
+        if(interrupted||previewAbort_)stopInteractive();
+        if(interactiveStopping_||now-lastInputPoll_<10)return;
+        lastInputPoll_=now;
+        if(previewController_&&!fixture_){
+            uintptr_t mode=0,vt=0,controller=0;
+            if(!read(process_,base_+0xb15418,mode)||!mode||!read(process_,mode,vt)||vt!=base_+0x8673a0||
+               !read(process_,mode+0x330,controller)||controller!=previewController_){
+                std::cerr<<"Land controller changed; ending free camera.\n";stopInteractive();return;
+            }
+        }
+        DWORD available=0;
+        if(!PeekNamedPipe(inputPipe_,nullptr,0,nullptr,&available,nullptr)){stopInteractive();return;}
+        moveInteractive(now);
+        if(!available)return;
+        char bytes[1024];DWORD got=0;
+        if(!ReadFile(inputPipe_,bytes,available<sizeof(bytes)?available:sizeof(bytes),&got,nullptr)||!got){stopInteractive();return;}
+        inputBuffer_.append(bytes,got);
+        size_t end;
+        while((end=inputBuffer_.find('\n'))!=std::string::npos){
+            auto line=inputBuffer_.substr(0,end);inputBuffer_.erase(0,end+1);
+            if(line=="STOP"){stopInteractive();return;}
+            if(line.size()>256)continue;
+            std::istringstream in(line);in.imbue(std::locale::classic());
+            std::string op,extra;float v[6]{};
+            if(!(in>>op>>v[0]>>v[1]>>v[2]>>v[3]>>v[4]>>v[5])||op!="POSE"||(in>>extra))continue;
+            bool finite=true;for(float a:v)finite&=std::isfinite(a);
+            if(!finite||std::abs(v[3])>360||std::abs(v[4])>89||std::abs(v[5])>180)continue;
+            auto m=makeRenderMatrix(v[0],v[1],v[2],v[3],v[4],v[5]);
+            if(!renderMatrixValid(m)||std::abs(renderDeterminant(m)-1)>0.01)continue;
+            previewMatrix_=m;std::memcpy(interactivePose_,v,sizeof(v));keyMoving_=false;++revision_;
+        }
+        if(inputBuffer_.size()>256){std::cerr<<"Free camera input exceeded line limit.\n";stopInteractive();}
+    }
+    unsigned previewWrites_=0,previewCopies_=0,previewDuration_=0;
+    ULONGLONG previewUntil_=0,previewProgress_=0;
+    DWORD previewThread_=0;
+    uintptr_t previewCamera_=0,previewInner_=0;
+    RenderMatrix previewMatrix_{};
+    bool writeArgument(uintptr_t address,const RenderMatrix& matrix){
+        MEMORY_BASIC_INFORMATION mbi{};
+        if(!address||!VirtualQueryEx(process_,reinterpret_cast<const void*>(address),&mbi,sizeof(mbi))||
+           mbi.State!=MEM_COMMIT||mbi.Protect!=PAGE_READWRITE)return false;
+        auto start=reinterpret_cast<uintptr_t>(mbi.BaseAddress);
+        if(address<start||address-start>mbi.RegionSize||mbi.RegionSize-(address-start)<sizeof(matrix))return false;
+        SIZE_T n=0;
+        return WriteProcessMemory(process_,reinterpret_cast<void*>(address),matrix.data(),sizeof(matrix),&n)&&n==sizeof(matrix);
+    }
+    unsigned renderMatches_=0,renderMismatches_=0,renderRejected_=0;
+    std::map<DWORD,RenderObservation> renderPending_;
+    bool beginRender(CONTEXT& c,DWORD tid,HANDLE thread,uintptr_t ret){
+        if(!fixture_&&ret!=base_+0x2d046e)return false;
+        RenderObservation sample{};
+        sample.camera=c.Rcx;sample.ret=ret;sample.stack=c.Rsp;sample.argument=c.Rdx;
+        if(!sample.camera||!read(process_,sample.camera+0x40,sample.inner)||!sample.inner||
+           !read(process_,c.Rdx,sample.matrix)||!renderMatrixValid(sample.matrix)){++renderRejected_;return false;}
+        if(!fixture_){
+            uintptr_t mode=0,vt=0,controller=0;RenderMatrix source{};
+            if(!read(process_,base_+0xb15418,mode)||!mode||!read(process_,mode,vt)||vt!=base_+0x8673a0||
+               !read(process_,mode+0x330,controller)||!controller||
+               !read(process_,controller+0xc8,source)||!renderMatrixEqual(sample.matrix,source)){
+                ++renderRejected_;return false;
+            }
+            if(interactive_&&previewController_&&controller!=previewController_){stopInteractive();return false;}
+            if(interactive_)previewController_=controller;
+        }
+        // The observed callsite uses a temporary matrix at caller RSP+0x20.
+        // At callee entry the pushed return address makes it RSP+0x28.
+        if(renderPreview_&&!previewAbort_&&!interrupted&&!interactiveStopping_&&renderMatches_>=5){
+            if(!fixture_&&sample.argument!=sample.stack+0x28){
+                ++renderRejected_;previewAbort_=true;std::cerr<<"Preview refused: argument is not the verified stack temporary.\n";
+            }else if(!previewUntil_){
+                previewThread_=tid;previewCamera_=sample.camera;previewInner_=sample.inner;
+                previewUntil_=interactive_?UINT64_MAX:GetTickCount64()+previewDuration_;
+                if(interactive_)std::cout<<"Free camera active thread="<<tid<<"\n"<<std::flush;
+                else std::cout<<"Render preview started on thread="<<tid<<" durationMs="<<previewDuration_<<"\n"<<std::flush;
+            }
+            if(previewUntil_&&GetTickCount64()<previewUntil_&&!previewAbort_){
+                if(tid!=previewThread_||sample.camera!=previewCamera_||sample.inner!=previewInner_){
+                    previewAbort_=true;std::cerr<<"Render identity changed; preview stopped.\n";
+                }else{
+                    sample.original=sample.matrix;
+                    if(!writeArgument(sample.argument,previewMatrix_)){
+                        previewAbort_=true;++errors_;
+                        if(!writeArgument(sample.argument,sample.original))std::cerr<<"Failed to restore argument after write failure.\n";
+                    }else{sample.matrix=previewMatrix_;sample.overridden=true;sample.revision=revision_;std::memcpy(sample.pose.data(),interactivePose_,sizeof(interactivePose_));++previewWrites_;}
+                }
+            }
+        }
+        c.Dr0=ret;c.Dr6&=~1ull;c.EFlags|=0x10000;
+        if(!SetThreadContext(thread,&c)){
+            if(sample.overridden&&!writeArgument(sample.argument,sample.original))std::cerr<<"Argument restoration failed.\n";
+            c.Dr0=target_;++errors_;previewAbort_=true;return false;
+        }
+        renderPending_[tid]=sample;return true;
+    }
+    bool finishRender(CONTEXT& c,DWORD tid,HANDLE thread){
+        auto it=renderPending_.find(tid);
+        if(it==renderPending_.end()||c.Rip!=it->second.ret)return false;
+        const auto sample=it->second;
+        RenderMatrix wrapper{},inner{};
+        uintptr_t innerPtr=0;
+        bool ok=c.Rsp==sample.stack+8&&read(process_,sample.camera+0x10,wrapper)&&
+            read(process_,sample.camera+0x40,innerPtr)&&innerPtr==sample.inner&&
+            read(process_,innerPtr,inner)&&renderMatrixEqual(sample.matrix,wrapper)&&renderMatrixEqual(sample.matrix,inner);
+        if(sample.overridden){
+            if(!writeArgument(sample.argument,sample.original)){++errors_;previewAbort_=true;std::cerr<<"Stack argument restoration failed.\n";}
+            if(ok){
+                ++previewCopies_;
+                if(interactive_&&sample.revision!=appliedRevision_){
+                    appliedRevision_=sample.revision;auto now=GetTickCount64();
+                    if(!keyMoving_||now-lastPoseReport_>=100){
+                        lastPoseReport_=now;std::cout<<"Free camera pose applied revision="<<appliedRevision_<<" eye=["<<sample.matrix[3]<<","<<sample.matrix[7]<<","<<sample.matrix[11]<<"] pose=";
+                        for(int i=0;i<6;++i)std::cout<<(i?" ":"")<<sample.pose[i];
+                        std::cout<<"\n"<<std::flush;
+                    }
+                }
+            }else previewAbort_=true;
+            if(previewCopies_==1)std::cout<<"Custom render transform copied successfully.\n"<<std::flush;
+            auto now=GetTickCount64();
+            if(!previewProgress_||now-previewProgress_>=1000){
+                previewProgress_=now;if(interactive_)std::cout<<"Free camera progress copies="<<previewCopies_<<" revision="<<appliedRevision_<<"\n"<<std::flush;
+                else std::cout<<"Preview progress copies="<<previewCopies_<<" remainingMs="<<(now<previewUntil_?previewUntil_-now:0)<<"\n"<<std::flush;
+            }
+        }else if(previewUntil_&&(GetTickCount64()>=previewUntil_||previewAbort_||interrupted||interactiveStopping_)&&ok){
+            previewRestored_=true;std::cout<<"Original render transform resumed.\n"<<std::flush;
+        }
+        if(ok)++renderMatches_;else ++renderMismatches_;
+        if((ok&&renderMatches_<=5)||!ok){
+            const auto& m=sample.matrix;
+            std::cout<<"render thread="<<tid<<" wrapper=0x"<<std::hex<<sample.camera<<" inner=0x"<<sample.inner<<std::dec
+                     <<" eye=["<<m[3]<<","<<m[7]<<","<<m[11]<<"] determinant="<<renderDeterminant(m)
+                     <<" copied="<<ok<<" matrix=[";
+            for(size_t i=0;i<m.size();++i)std::cout<<(i?",":"")<<m[i];
+            std::cout<<"]\n";
+        }
+        renderPending_.erase(it);
+        c.Dr0=target_;c.Dr6&=~1ull;c.EFlags|=0x10000;
+        if(!SetThreadContext(thread,&c)){++errors_;restore(tid,true);}
+        return true;
+    }
     uintptr_t zoomCall_=0,expectedReturn_=0,zoomController_=0;
     float zoomRequest_=0;
     DWORD callThread_=0;
@@ -139,6 +317,7 @@ class Observer {
         auto it=slots_.find(e.dwThreadId);if(it==slots_.end())return DBG_EXCEPTION_NOT_HANDLED;
         CONTEXT c{};c.ContextFlags=zoomCall_?CONTEXT_ALL:CONTEXT_CONTROL|CONTEXT_INTEGER|CONTEXT_DEBUG_REGISTERS;
         if(!GetThreadContext(it->second.thread,&c)||!(c.Dr6&1))return DBG_EXCEPTION_NOT_HANDLED;
+        if(renderMode_&&finishRender(c,e.dwThreadId,it->second.thread))return DBG_CONTINUE;
         if(callPending_&&e.dwThreadId==callThread_&&c.Rip==zoomCall_+5){
             if(finishZoom(c,e.dwThreadId,it->second.thread))return DBG_CONTINUE;
             std::cerr<<"Call return context could not be restored.\n";++errors_;
@@ -150,7 +329,9 @@ class Observer {
         if(read(process_,c.Rsp,ret)){
             auto caller=ret>=base_&&ret-base_<0x10000000?ret-base_:ret;
             auto& count=counts_[{e.dwThreadId,caller}];++count.total;
-            if(activeController(c.Rcx)){
+            if(renderMode_){
+                if(beginRender(c,e.dwThreadId,it->second.thread,ret)){++count.active;return DBG_CONTINUE;}
+            }else if(activeController(c.Rcx)){
                 ++count.active;++activeHits_;
                 if(!candidateThread_)candidateThread_=e.dwThreadId;
                 else if(candidateThread_!=e.dwThreadId)multipleThreads_=true;
@@ -170,6 +351,19 @@ class Observer {
 public:
     Observer(DWORD pid,HANDLE p,uintptr_t base,uintptr_t target,bool fixture):
         pid_(pid),process_(p),base_(base),target_(target),fixture_(fixture){}
+    void configureRender(){renderMode_=true;}
+    bool configureInteractive(const RenderMatrix& m,const float* pose){
+        inputPipe_=GetStdHandle(STD_INPUT_HANDLE);
+        if(!inputPipe_||inputPipe_==INVALID_HANDLE_VALUE||GetFileType(inputPipe_)!=FILE_TYPE_PIPE)return false;
+        configurePreview(m,0);std::memcpy(interactivePose_,pose,sizeof(interactivePose_));interactive_=true;return true;
+    }
+    bool interactiveDeadline(ULONGLONG start){
+        auto now=GetTickCount64();
+        if(!interactive_)return false;
+        if(!previewUntil_&&now-start>=20000)stopInteractive();
+        return interactiveStopping_&&(previewRestored_||!previewWrites_||now-interactiveStopAt_>=2000);
+    }
+    void configurePreview(const RenderMatrix& m,unsigned duration){renderMode_=renderPreview_=true;previewMatrix_=m;previewDuration_=duration;}
     void configureZoom(uintptr_t call,uintptr_t ret,float zoom){zoomCall_=call;expectedReturn_=ret;zoomRequest_=zoom;}
     DWORD activeThread() const {
         DWORD answer=0;
@@ -188,9 +382,10 @@ public:
             DebugActiveProcessStop(pid_);
             std::cerr<<"Could not disable debugger kill-on-exit; detached.\n";return 2;
         }
-        std::cout<<(zoomCall_?"Engine zoom interception armed. Ctrl+C cancels before dispatch.\n":"Observation started. No camera writes. Ctrl+C ends sampling.\n")<<std::flush;
+        std::cout<<(renderPreview_?"Render preview armed. Ctrl+C ends preview. Custom transform is passed to the native setter.\n":zoomCall_?"Engine zoom interception armed. Ctrl+C cancels before dispatch.\n":"Observation started. No camera writes. Ctrl+C ends sampling.\n")<<std::flush;
         auto start=GetTickCount64();bool ended=false,clean=true,restored=false,pendingWarning=false;unsigned events=0;
         while(!ended){
+            pollInteractive();
             DEBUG_EVENT e{};
             if(!WaitForDebugEvent(&e,100)){
                 if(GetLastError()!=ERROR_SEM_TIMEOUT){++errors_;break;}
@@ -198,7 +393,9 @@ public:
                     std::cerr<<"Still waiting for native call return; do not close this console.\n"<<std::flush;
                     pendingWarning=true;
                 }
-                if(!callPending_&&(interrupted||GetTickCount64()-start>=milliseconds||events>=50000||callComplete_))break;
+                bool pendingOverride=false;for(const auto& item:renderPending_)pendingOverride|=item.second.overridden;
+                const bool previewExpired=renderPreview_&&!interactive_&&previewUntil_&&GetTickCount64()>=previewUntil_+2000;
+                if(!callPending_&&(!pendingOverride||renderPreview_)&&(interactive_?interactiveDeadline(start):(interrupted||previewExpired||GetTickCount64()-start>=milliseconds||events>=50000||callComplete_)))break;
                 continue;
             }
             ++events;DWORD disposition=DBG_CONTINUE;
@@ -210,6 +407,7 @@ public:
                     break;
                 case CREATE_THREAD_DEBUG_EVENT:install(e.dwThreadId);break;
                 case EXIT_THREAD_DEBUG_EVENT:{
+                    renderPending_.erase(e.dwThreadId);
                     auto it=slots_.find(e.dwThreadId);
                     if(it!=slots_.end()){CloseHandle(it->second.thread);slots_.erase(it);}break;
                 }
@@ -217,15 +415,18 @@ public:
                 case EXCEPTION_DEBUG_EVENT:disposition=onException(e);break;
                 case EXIT_PROCESS_DEBUG_EVENT:ended=true;break;
             }
-            const bool stop=ended||(!callPending_&&(interrupted||GetTickCount64()-start>=milliseconds||events>=50000||callComplete_));
-            if(stop&&!ended){
+            const bool previewExpired=renderPreview_&&!interactive_&&previewUntil_&&GetTickCount64()>=previewUntil_+2000;
+            const bool stop=ended||(!callPending_&&(interactive_?interactiveDeadline(start):(interrupted||GetTickCount64()-start>=milliseconds||events>=50000||callComplete_||(renderMode_&&!renderPreview_&&renderMatches_>=30)||previewRestored_||previewExpired)));
+            bool pendingOverride=false;
+            for(const auto& item:renderPending_)pendingOverride|=item.second.overridden;
+            if(stop&&!ended&&(!pendingOverride||renderPreview_)){
                 // All threads are stopped by the debugger while this event is pending.
                 std::vector<DWORD> ids;for(auto& kv:slots_)ids.push_back(kv.first);
                 for(auto tid:ids)if(!restore(tid,true)){clean=false;std::cerr<<"Slot restore failed for "<<tid<<"\n";}
                 restored=slots_.empty();
             }
             if(!ContinueDebugEvent(e.dwProcessId,e.dwThreadId,disposition)){++errors_;break;}
-            if(stop)break;
+            if(stop&&(!pendingOverride||renderPreview_))break;
         }
         if(!ended){
             // Suspend each observed thread only while restoring its debug slot.
@@ -270,12 +471,27 @@ public:
             else if(activeHits_<50)std::cerr<<"Too few active camera updates ("<<activeHits_<<"/50). Return to the game.\n";
             else std::cerr<<"Camera calls did not satisfy the verified caller or stack checks; zoom was not dispatched.\n";
         }
+        if(renderMode_){
+            if(renderPreview_&&!previewRestored_&&previewWrites_>0)
+                std::cerr<<"Original pose return was not observed. Breakpoints detached; normal controller resumes on the next render update.\n";
+            std::cout<<"Render copies verified="<<renderMatches_<<" mismatches="<<renderMismatches_<<" rejected="<<renderRejected_<<"\n";
+            if(renderPreview_){
+                std::cout<<"Preview writes="<<previewWrites_<<" copies="<<previewCopies_<<" restored="<<previewRestored_<<"\n";
+                return clean&&previewCopies_>0&&previewWrites_==previewCopies_&&previewRestored_&&!previewAbort_&&!errors_?0:3;
+            }
+            return clean&&renderMatches_>0&&!renderMismatches_&&!errors_?0:3;
+        }
         return clean&&active>0&&(!zoomCall_||(callComplete_&&callVerified_&&!multipleThreads_))?0:3;
     }
 };
 
 // Fixture uses the same observer against a disposable child created by this executable.
 volatile LONG sink=0;
+struct FixtureRender{uintptr_t pad[2]{};RenderMatrix matrix{};RenderMatrix* inner;};
+static_assert(offsetof(FixtureRender,matrix)==0x10&&offsetof(FixtureRender,inner)==0x40);
+__declspec(noinline) void fixtureSetTransform(FixtureRender* c,const RenderMatrix* m){
+    c->matrix=*m;*c->inner=*m;InterlockedIncrement(&sink);
+}
 __declspec(noinline) void fixtureUpdate(void* p){InterlockedExchangeAdd(&sink,p?1:2);}
 __declspec(noinline) void fixtureZoom(void* p,float zoom,unsigned char immediate){*static_cast<float*>(p)=zoom;InterlockedExchangeAdd(&sink,immediate?1:2);}
 __declspec(noinline) void fixtureZoomCaller(void* p,float zoom){fixtureZoom(p,zoom,0);InterlockedIncrement(&sink);}
@@ -291,6 +507,17 @@ uintptr_t fixtureCallRva(){
 }
 int wmain(int argc,wchar_t** argv){
     SetConsoleCtrlHandler(cancel,TRUE);
+    if(argc==2&&(std::wstring(argv[1])==L"--render-fixture-child"||std::wstring(argv[1])==L"--preview-fixture-child")){
+        const bool previewFixture=std::wstring(argv[1])==L"--preview-fixture-child";
+        unsigned custom=0;
+        RenderMatrix source{1,0,0,10,0,1,0,20,0,0,1,30},inner{};
+        FixtureRender c{};c.inner=&inner;
+        auto start=GetTickCount64();
+        while(GetTickCount64()-start<3500){source[3]+=1;fixtureSetTransform(&c,&source);
+            if(c.matrix[3]==1000)++custom;Sleep(10);}
+        if(previewFixture&&!custom)return 2;
+        return renderMatrixEqual(source,c.matrix)&&renderMatrixEqual(source,inner)&&sink>100?0:1;
+    }
     if(argc==2&&(std::wstring(argv[1])==L"--fixture-child"||std::wstring(argv[1])==L"--hook-fixture-child"||std::wstring(argv[1])==L"--entry-fixture-child")){
         const bool entryFixture=std::wstring(argv[1])==L"--entry-fixture-child";
         const bool hookFixture=entryFixture||std::wstring(argv[1])==L"--hook-fixture-child";
@@ -308,11 +535,28 @@ int wmain(int argc,wchar_t** argv){
         if(entryFixture&&(std::abs(fixtureValue-0.65f)>0.001f||sink<100))return 4;
         return 0;
     }
+    bool interactiveFixture=argc==2&&std::wstring(argv[1])==L"--interactive-self-test";
+    bool interactive=interactiveFixture||(argc==10&&std::wstring(argv[3])==L"--render-interactive");
+    bool previewFixture=interactiveFixture||(argc==2&&std::wstring(argv[1])==L"--preview-self-test");
+    bool preview=interactive||previewFixture||(argc==11&&std::wstring(argv[3])==L"--render-preview");
+    bool renderFixture=previewFixture||(argc==2&&std::wstring(argv[1])==L"--render-self-test");
+    bool renderProbe=preview||renderFixture||(argc==4&&std::wstring(argv[3])==L"--render-probe");
+    float params[7]{1000,2000,300,90,-20,10,0.5f};
+    if(preview&&!previewFixture)for(int i=0;i<(interactive?6:7);++i){
+        wchar_t* end=nullptr;params[i]=wcstof(argv[4+i],&end);
+        if(end==argv[4+i]||*end||!std::isfinite(params[i])){std::cerr<<"Invalid preview value.\n";return 2;}
+    }
+    RenderMatrix desired=makeRenderMatrix(params[0],params[1],params[2],params[3],params[4],params[5]);
+    if(preview&&(!renderMatrixValid(desired)||std::abs(renderDeterminant(desired)-1)>0.01||
+       std::abs(params[3])>360||std::abs(params[4])>89||std::abs(params[5])>180||
+       (!interactive&&(params[6]<(previewFixture?0.5f:1.f)||params[6]>15)))){
+        std::cerr<<"Preview values outside bounds (duration 1-15 seconds, pitch -89..89).\n";return 2;
+    }
     bool callFixture=argc==2&&std::wstring(argv[1])==L"--entry-self-test";
     bool entryZoom=callFixture||(argc==5&&std::wstring(argv[3])==L"--entry-zoom");
     bool zoomFixture=argc==2&&std::wstring(argv[1])==L"--zoom-self-test";
     bool hookFixture=callFixture||zoomFixture||(argc==2&&std::wstring(argv[1])==L"--hook-self-test");
-    bool fixture=hookFixture||(argc==2&&std::wstring(argv[1])==L"--self-test");
+    bool fixture=renderFixture||hookFixture||(argc==2&&std::wstring(argv[1])==L"--self-test");
     bool editZoom=entryZoom||zoomFixture||(argc==5&&std::wstring(argv[3])==L"--hook-zoom");
     float zoom=0.65f;
     if(editZoom&&!zoomFixture&&!callFixture){
@@ -323,7 +567,7 @@ int wmain(int argc,wchar_t** argv){
     DWORD pid=0;uintptr_t base=0,target=0;PROCESS_INFORMATION pi{};
     if(fixture){
         wchar_t path[MAX_PATH]{};GetModuleFileNameW(nullptr,path,MAX_PATH);
-        std::wstring cmd=L"\""+std::wstring(path)+(callFixture?L"\" --entry-fixture-child":hookFixture?L"\" --hook-fixture-child":L"\" --fixture-child");
+        std::wstring cmd=L"\""+std::wstring(path)+(previewFixture?L"\" --preview-fixture-child":renderFixture?L"\" --render-fixture-child":callFixture?L"\" --entry-fixture-child":hookFixture?L"\" --hook-fixture-child":L"\" --fixture-child");
         STARTUPINFOW si{};si.cb=sizeof(si);
         if(!CreateProcessW(path,cmd.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&si,&pi)){std::cerr<<"Fixture launch failed "<<GetLastError()<<"\n";return 1;}
         pid=pi.dwProcessId;
@@ -337,14 +581,14 @@ int wmain(int argc,wchar_t** argv){
         if(!found){std::cerr<<"Fixture module snapshot failed "<<GetLastError()<<"\n";
             CloseHandle(pi.hThread);CloseHandle(pi.hProcess);return 1;}
         base=reinterpret_cast<uintptr_t>(m.modBaseAddr);
-        target=base+(reinterpret_cast<uintptr_t>(&fixtureUpdate)-reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));
+        target=base+((renderFixture?reinterpret_cast<uintptr_t>(&fixtureSetTransform):reinterpret_cast<uintptr_t>(&fixtureUpdate))-reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));
     }else{
-        if(argc!=3&&!(argc==4&&probe)&&!(argc==5&&editZoom)){std::cerr<<"Usage: camera_observe PID MODULE_BASE_DECIMAL\n";return 2;}
+        if(argc!=3&&!(argc==4&&(probe||renderProbe))&&!(argc==5&&editZoom)&&!(argc==11&&preview)&&!(argc==10&&interactive)){std::cerr<<"Usage: camera_observe PID MODULE_BASE_DECIMAL\n";return 2;}
         wchar_t* end=nullptr;auto raw=wcstoul(argv[1],&end,10);if(!raw||*end)return 2;pid=raw;
         base=wcstoull(argv[2],&end,10);if(!base||*end||base>UINTPTR_MAX-0xb15418)return 2;
-        target=base+0x2d0df0;
+        target=base+(renderProbe?0x261bd0:0x2d0df0);
     }
-    Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|PROCESS_VM_READ,FALSE,pid));
+    Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|PROCESS_VM_READ|(preview?PROCESS_VM_WRITE|PROCESS_VM_OPERATION|PROCESS_QUERY_INFORMATION:0),FALSE,pid));
     if(!process.h){std::cerr<<"Fixture/target process open failed "<<GetLastError()<<"\n";return 1;}
     if(!fixture){
         wchar_t path[32768]{};DWORD n=32768;
@@ -356,9 +600,18 @@ int wmain(int argc,wchar_t** argv){
         }
         const std::array<unsigned char,14> expected{0x48,0x8b,0xc4,0x53,0x57,0x41,0x56,0x48,0x81,0xec,0xc0,0,0,0};
         std::array<unsigned char,14> actual{};
-        if(!read(process.h,target,actual)||actual!=expected){std::cerr<<"Camera function identity mismatch.\n";return 2;}
+        const std::array<unsigned char,14> renderEntry{0x8b,0x02,0x89,0x41,0x10,0x8b,0x42,0x04,0x89,0x41,0x14,0x8b,0x42,0x08};
+        if(!read(process.h,target,actual)||actual!=(renderProbe?renderEntry:expected)){std::cerr<<"Camera function identity mismatch.\n";return 2;}
+        if(renderProbe){
+            const std::array<unsigned char,5> renderCall{0xe8,0x62,0x17,0xf9,0xff};
+            std::array<unsigned char,5> actualCall{};
+            if(!read(process.h,base+0x2d0469,actualCall)||actualCall!=renderCall){std::cerr<<"Render call identity mismatch.\n";return 2;}
+        }
     }
     Observer observer(pid,process.h,base,target,fixture);
+    if(interactive){if(!observer.configureInteractive(desired,params)){std::cerr<<"Interactive mode requires a control pipe.\n";return 2;}}
+    else if(preview)observer.configurePreview(desired,static_cast<unsigned>(params[6]*1000));
+    else if(renderProbe)observer.configureRender();
     if(entryZoom){
         uintptr_t call=0;
         if(fixture){
@@ -377,7 +630,7 @@ int wmain(int argc,wchar_t** argv){
         }
         observer.configureZoom(call,fixture?0:base+0x2d043d,zoom);
     }
-    int result=observer.run(fixture?1500:entryZoom?20000:5000);
+    int result=observer.run(fixture?1500:preview?20000+static_cast<unsigned>(params[6]*1000):entryZoom?20000:5000);
     if(!result&&probe){
         DWORD tid=observer.activeThread();
         if(!tid){std::cerr<<"No unique active controller thread. No callback installed.\n";result=3;}
@@ -392,6 +645,15 @@ int wmain(int argc,wchar_t** argv){
     }
     return result;
 }
+
+
+
+
+
+
+
+
+
 
 
 

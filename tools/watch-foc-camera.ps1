@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory)][string]$GameRoot,
     [string[]]$Addresses,
     [switch]$Rotation,
-    [switch]$HookProbe, [ValidateRange(0,1)][double]$EntryZoom, [ValidateRange(0,1)][double]$HookZoom, [switch]$Observe, [switch]$Controller, [switch]$VerifyOnly, [switch]$Heading, [switch]$Stream, [switch]$Discover
+    [switch]$RenderProbe, [double[]]$PreviewPose, [ValidateRange(1,15)][double]$PreviewSeconds = 8, [switch]$HookProbe, [ValidateRange(0,1)][double]$EntryZoom, [ValidateRange(0,1)][double]$HookZoom, [switch]$Observe, [switch]$Controller, [switch]$VerifyOnly, [switch]$Heading, [switch]$Stream, [switch]$Discover
 )
 $ErrorActionPreference = 'Stop'
 $root = [IO.Directory]::GetParent($PSScriptRoot).FullName
@@ -26,13 +26,20 @@ if ($VerifyOnly) {
     else { $matches[0].Id }
     return
 }
-if ($Observe -or $HookProbe -or $PSBoundParameters.ContainsKey("HookZoom") -or $PSBoundParameters.ContainsKey("EntryZoom")) {
+if ($PreviewPose -or $RenderProbe -or $Observe -or $HookProbe -or $PSBoundParameters.ContainsKey("HookZoom") -or $PSBoundParameters.ContainsKey("EntryZoom")) {
     if ($Controller -or $Heading -or $Stream -or $Discover -or $Addresses -or $Rotation) { throw "Use -Observe alone with -GameRoot." }
     $observer = [IO.Path]::Combine($root, 'build\native\x64\camera_observe.exe')
     if (-not [IO.File]::Exists($observer)) { throw 'Run tools/build-native.ps1 first.' }
     $base = $matches[0].MainModule.BaseAddress.ToInt64()
-    if ($PSBoundParameters.ContainsKey("EntryZoom")) {
-        if ($Observe -or $HookProbe -or $PSBoundParameters.ContainsKey("HookZoom")) { throw "Use -EntryZoom alone." }
+    if ($PreviewPose) {
+        if ($PreviewPose.Count -ne 6 -or $RenderProbe -or $Observe -or $HookProbe -or $PSBoundParameters.ContainsKey("EntryZoom") -or $PSBoundParameters.ContainsKey("HookZoom")) { throw "Use -PreviewPose with six values (X,Y,Z,bearing,pitch,roll)." }
+        $argsText = @(foreach($n in $PreviewPose) { $n.ToString([Globalization.CultureInfo]::InvariantCulture) })
+        & $observer $matches[0].Id $base --render-preview @argsText ($PreviewSeconds.ToString([Globalization.CultureInfo]::InvariantCulture))
+    } elseif ($RenderProbe) {
+        if ($Observe -or $HookProbe -or $PSBoundParameters.ContainsKey("EntryZoom") -or $PSBoundParameters.ContainsKey("HookZoom")) { throw "Use -RenderProbe alone." }
+        & $observer $matches[0].Id $base --render-probe
+    } elseif ($PSBoundParameters.ContainsKey("EntryZoom")) {
+        if ($PreviewPose -or $RenderProbe -or $Observe -or $HookProbe -or $PSBoundParameters.ContainsKey("HookZoom")) { throw "Use -EntryZoom alone." }
         & $observer $matches[0].Id $base --entry-zoom ($EntryZoom.ToString([Globalization.CultureInfo]::InvariantCulture))
     } elseif ($PSBoundParameters.ContainsKey("HookZoom")) {
         if ($Observe -or $HookProbe) { throw "Use -HookZoom alone." }
@@ -64,6 +71,8 @@ if ($Observe -or $HookProbe -or $PSBoundParameters.ContainsKey("HookZoom") -or $
     & $watcher $matches[0].Id --base "$moduleBase"
 }
 if ($LASTEXITCODE -ne 0) { throw 'Camera diagnostic or control operation failed. See output above.' }
+
+
 
 
 

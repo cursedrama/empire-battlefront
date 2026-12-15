@@ -23,7 +23,7 @@ export function cameraFeed(bridge, timeout = 500) {
     const values = match[4].split(' ').map(Number);
     const position = values.slice(0,3);
     const isPose=mode==='cameraController';
-    if (match[4] !== 'invalid' && (values.length!==(isPose?9:3) || !values.every(Number.isFinite) || /[^0-9eE+. -]/.test(match[4]) || (isPose && (values[7]<-0.001||values[7]>1.001||values[8]<0||values[8]>1))))
+    if (match[4] !== 'invalid' && ((isPose?![9,12].includes(values.length):values.length!==3) || !values.every(Number.isFinite) || /[^0-9eE+. -]/.test(match[4]) || (isPose && (values[7]<-0.001||values[7]>1.001||values[8]<0||values[8]>1))))
       throw Error('Invalid camera coordinates');
     last = seq;
     time = elapsedMs;
@@ -31,7 +31,7 @@ export function cameraFeed(bridge, timeout = 500) {
     clearTimeout(timer);
     active = true;
     timer = setTimeout(() => clear('timeout'), timeout);
-    bridge.emit('action', source, { valid: true, seq, elapsedMs, position, space: 'foc-native', ...(isPose?{focus:values.slice(3,6),rotationRaw:values[6],zoom:values[7],zoomTarget:values[8],...poseGeometry(position,values.slice(3,6))}:{}) });
+    bridge.emit('action', source, { valid: true, seq, elapsedMs, position, space: 'foc-native', ...(isPose?{focus:values.slice(3,6),rotationRaw:values[6],zoom:values[7],zoomTarget:values[8],...(values.length===12?{pitchRaw:values[9],distanceRaw:values[10],fovRaw:values[11]}:{}),...poseGeometry(position,values.slice(3,6))}:{}) });
   }
   return { push, close: () => clear('closed') };
 }
@@ -72,6 +72,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   console.log('Accepted diagnostic samples:', count);
   if (!count) process.exitCode = 1;
 }
+
 
 
 

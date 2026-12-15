@@ -2,9 +2,9 @@ import {planarFrame,fromHeadingLog} from './heading.mjs';
 const $=id=>document.getElementById(id), put=(id,v)=>$(id).textContent=v;
 const single=[[1502.872,2095.897,385.6],[1502.872,2095.897,385.6],[1502.872,2095.897,385.6],[1502.872,2095.897,385.6],[1502.872,2095.897,385.6],[1502.872,2095.897,385.6],[1502.872,2095.897,385.6],[1448.899,2101.512,387.383],[1395.959,2169.334,401.094],[1391.571,2127.151,469.83],[1391.571,2127.15,469.837],[1375.145,1969.229,906.308],[1375.145,1969.229,906.308],[1382.153,2036.603,906.308],[1665.63,2127.118,906.308],[1686.183,2324.716,411.566],[1685.675,2319.835,403.205],[1388.743,2171.886,444.253],[1387.468,2159.626,470.372],[1387.198,2157.029,474.266],[1370.772,1999.108,906.308],[1370.772,1999.108,906.308],[1370.772,1999.108,906.308],[1370.772,1999.108,906.308],[1370.772,1999.108,906.308],[1650.547,1717.372,461.934],[1473.467,2071.304,458.807],[1351.905,2199.451,484.009],[1602.131,2233.973,398.848],[1596.484,2179.681,467.598]];
 const ms=[0,1015,2015,3031,4031,5047,6047,7047,8062,9078,10078,11094,12094,13109,14109,15125,16125,17125,18140,19140,20156,21156,22172,23172,24172,25187,26187,27203,28203,29219];
-const green='#5ee2c2',amber='#ffbf71',keys=['frames','interval','stability','pair','timeout'];
-const val=id=>$(id).valueAsNumber, settings=()=>Object.fromEntries(keys.map(k=>[k,val(k)]));
-function estimate(){put('estimate',(1000/val('interval')).toFixed(1)+' Hz target  ·  '+(val('frames')*val('interval')/1000).toFixed(1)+' s')}
+const green='#5ee2c2',amber='#ffbf71',keys=['interval','stability','pair','timeout'];
+const val=id=>$(id).valueAsNumber, settings=()=>({frames:600,...Object.fromEntries(keys.map(k=>[k,val(k)]))});
+function estimate(){put('estimate',(1000/val('interval')).toFixed(1)+' Hz target - Continuous')}
 $('settings').oninput=estimate;estimate();
 function surface(id){
  const c=$(id),w=c.clientWidth,h=c.clientHeight,d=devicePixelRatio;
@@ -29,15 +29,25 @@ function calibration(){
 }
 for(const key of ['yaw','up','dx','dy'])$(key).oninput=()=>{put('origin','MANUAL');calibration()};
 $('reset').onclick=()=>{$('settings').reset();for(const k of ['yaw','up','dx','dy'])$(k).value=$(k).defaultValue;put('origin','REFERENCE');estimate();calibration()};
-let points,logs,meta,addresses,stages,valid,streak,longest,timer,active,busy=false,pose;
+let points,logs,meta,addresses,stages,valid,streak,longest,timer,active,busy=false,pose,totalSamples=0,autoCapture=false;
 let controlBusy=false,controlConnected=false,lastControl=null;
 const desktop=location.port==='48732';
+const freeKeys=['freeX','freeY','freeZ','freeBearing','freePitch','freeRoll'];
+let freeActive=false,freeReady=false,freeStopping=false,freeDirty=false,freeTimer,lastFreeEdit=0;
 function controlButtons(){
  const blocked=controlBusy||!controlConnected||(busy&&!(meta?.status==='Recording'&&['controller','stream'].includes(meta.mode)));
  $('applyZoom').disabled=blocked||!desktop||!$('editZoom').validity.valid||!Number.isFinite(val('editZoom'));
  $('testZoom').disabled=blocked;
  $('editZoom').disabled=$('zoomSlider').disabled=controlBusy;
  $('copyZoom').disabled=controlBusy||!Number.isFinite(pose?.zoomTarget);
+ $('poseFields').disabled=controlBusy&&!freeActive;
+ $('freeSeconds').disabled=controlBusy;
+ $('applyPose').disabled=blocked||!desktop||!$('freePose').checkValidity();
+ $('startFree').disabled=blocked||!desktop||!$('freePose').checkValidity();
+ $('stopFree').disabled=!freeActive||freeStopping;
+ $('testFreePose').disabled=blocked;
+ 
+ $('copyPose').disabled=(controlBusy&&!freeActive)||!pose?.position||!Number.isFinite(pose.bearing)||!Number.isFinite(pose.pitch);
  if(!desktop&&$('controlStatus').textContent==='READY')put('controlHint','Live control requires Debug-Panel.cmd on your desktop (port 48732). The fixture is available here.');
 }
 $('editZoom').oninput=()=>{$('zoomSlider').value=$('editZoom').value;controlButtons()};
@@ -45,16 +55,37 @@ $('zoomSlider').oninput=()=>{$('editZoom').value=$('zoomSlider').value;controlBu
 $('copyZoom').onclick=()=>{if(Number.isFinite(pose?.zoomTarget)){$('editZoom').value=pose.zoomTarget.toFixed(2);$('zoomSlider').value=$('editZoom').value;}controlButtons()};
 $('applyZoom').onclick=()=>command('zoom',{zoom:val('editZoom')});
 $('testZoom').onclick=()=>command('zoom-test');
+function queueFreePose(){
+ freeDirty=true;lastFreeEdit=Date.now();controlButtons();
+ clearTimeout(freeTimer);
+ if(freeReady&&!freeStopping&&$('freePose').checkValidity())
+   freeTimer=setTimeout(()=>command('free-camera/pose',{pose:freeKeys.map(val)}),100);
+}
+$('freePose').oninput=queueFreePose;
+$('startFree').onclick=()=>{
+ if(!freeDirty&&pose?.position&&Number.isFinite(pose.bearing)&&Number.isFinite(pose.pitch)){
+  [...pose.position,pose.bearing,Math.max(-89,Math.min(89,pose.pitch)),0].forEach((v,i)=>$(freeKeys[i]).value=v.toFixed(3));
+ }
+ if($('freePose').reportValidity())command('free-camera/start',{pose:freeKeys.map(val)});
+};
+$('stopFree').onclick=()=>{clearTimeout(freeTimer);freeStopping=true;controlButtons();command('free-camera/stop')};
+$('copyPose').onclick=()=>{
+ if(!pose?.position||!Number.isFinite(pose.bearing)||!Number.isFinite(pose.pitch))return;
+ [...pose.position,pose.bearing,Math.max(-89,Math.min(89,pose.pitch)),0].forEach((value,i)=>$(freeKeys[i]).value=value.toFixed(3));
+ queueFreePose();
+};
+$('applyPose').onclick=()=>{if($('freePose').reportValidity())command('preview',{pose:freeKeys.map(val),seconds:val('freeSeconds')})};
+$('testFreePose').onclick=()=>command('free-camera/test');
 function displayPose(p){
  pose=p;controlButtons();
- for(const [id,key] of [['rawRotation','rotationRaw'],['bearing','bearing'],['pitch','pitch'],['distance','distance'],['zoom','zoom'],['zoomTarget','zoomTarget']])put(id,Number.isFinite(p?.[key])?p[key].toFixed(3):'-');
+ for(const [id,key] of [['rawRotation','rotationRaw'],['bearing','bearing'],['pitch','pitch'],['distance','distance'],['zoom','zoom'],['zoomTarget','zoomTarget'],['pitchRaw','pitchRaw'],['distanceRaw','distanceRaw'],['fovRaw','fovRaw']])put(id,Number.isFinite(p?.[key])?p[key].toFixed(3):'-');
  put('focus',p?.focus?p.focus.map(v=>v.toFixed(2)).join(', '):'-');
  if(p&&Number.isFinite(p.right)&&Number.isFinite(p.bearing)){
    yaw.value=p.right;up.value=p.bearing;put('origin','LIVE LOOK VECTOR');calibration();
  }else if(meta?.mode==='controller'||meta?.mode==='pose-fixture')put('origin','NO LIVE POSE');
 }
 function clear(mode){
- clearInterval(timer);meta={mode};points=[];logs=[];addresses=new Map();stages=[];valid=streak=longest=0;active=false;
+ clearInterval(timer);meta={mode};points=[];logs=[];addresses=new Map();stages=[];valid=streak=longest=totalSamples=0;active=false;displayPose(null);
  $('seek').hidden=mode!=='reference';$('next').hidden=true;
  for(const k of ['source','pid','log','stages','addresses','hint'])put(k,'');
 }
@@ -81,12 +112,11 @@ function paint(){
  }
  const p=points.at(-1),ref=meta.mode==='reference';
  ['x','y','z'].forEach((k,i)=>put(k,active&&p?.position?p.position[i].toFixed(3):'—'));
- put('seq',p?.seq??'—');put('gap',longest+' samples');put('accepted',ref?'600 / 600':valid+' / '+points.length);
- put('time',p?(p.elapsedMs/1000).toFixed(2)+' s':'—');
+ put('seq',p?.seq??'—');put('gap',longest+' samples');put('accepted',ref?'600 / 600':valid+' / '+totalSamples);
  put('rate',p?.elapsedMs?(1000*p.seq/p.elapsedMs).toFixed(2)+' Hz':'—');
 }
 function log(text){
- logs.push(text);const el=$('log');el.textContent=logs.slice(-100).join('\n');el.scrollTop=el.scrollHeight;
+ logs.push(text);if(logs.length>2000)logs.splice(0,logs.length-2000);const el=$('log');el.textContent=logs.slice(-100).join('\n');el.scrollTop=el.scrollHeight;
  const stage=text.match(/Stage (\d+) surviving transforms: (\d+) matching gap: (\d+)/);
  if(stage){stages[+stage[1]]=stage[2]+' ('+stage[3]+' paired)';put('stages',stages.join('  →  '))}
  const addr=text.match(/^(?:Dropped )?A=(0x\w+)/);
@@ -108,12 +138,12 @@ reference();calibration();window.onresize=()=>{draw();calibration()};
 $('seek').oninput=()=>{clearInterval(timer);preview(val('seek'))};
 $('replay').onclick=()=>{reference();let i=0;preview(i);timer=setInterval(()=>{preview(++i);if(i===29)clearInterval(timer)},350)};
 async function command(action,data={}){
- try{const r=await fetch('/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});if(!r.ok)throw Error(await r.text())}catch(e){if(action.startsWith('zoom')){put('controlHint',e.message);log('[zoom request error] '+e.message)}else put('hint',e.message)}
+ try{const r=await fetch('/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});if(!r.ok)throw Error(await r.text())}catch(e){if(action.startsWith('zoom')||action.startsWith('preview')||action.startsWith('free-camera')){put(action.startsWith('preview')||action.startsWith('free-camera')?'poseHint':'controlHint',e.message);log('[control request error] '+e.message)}else put('hint',e.message)}
 }
 for(const mode of ['controller','stream','heading','fixture','pose-fixture'])$(mode).onclick=()=>{if($('settings').reportValidity())command('start',{mode,...settings()})};
 $('next').onclick=()=>{$('next').hidden=true;command('next')};$('stop').onclick=()=>command('stop');
 $('save').onclick=()=>{
- const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([JSON.stringify({meta,points,logs,lastControl,angles:[val('yaw'),val('up')]},null,2)],{type:'application/json'}));
+ const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([JSON.stringify({meta,points,logs,lastControl,totalSamples,retainedSamples:points.length,angles:[val('yaw'),val('up')]},null,2)],{type:'application/json'}));
  link.download='eb-'+meta.mode+'-'+Date.now()+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 };
 const events=new EventSource('/events');
@@ -121,9 +151,16 @@ events.onopen=()=>{controlConnected=true;put('link','LOCAL / TELEMETRY');control
 events.onerror=()=>{controlConnected=false;controlButtons();put('link','○ RECONNECTING');active=false;displayPose(null);draw()};
 events.onmessage=({data})=>{
  const e=JSON.parse(data);
+ if('autoCapture' in e){autoCapture=e.autoCapture;$('stop').disabled=!busy&&!autoCapture;}
  if(e.control){lastControl=e.control;
+  freeActive=e.control.kind==='free'&&e.control.phase==='running';
+  freeReady=freeActive&&!!e.control.ready;freeStopping=freeActive&&!!e.control.stopping;
+  if(freeReady&&e.control.appliedPose&&Date.now()-lastFreeEdit>300&&!freeKeys.some(k=>document.activeElement===document.getElementById(k))){
+    e.control.appliedPose.forEach((v,i)=>document.getElementById(freeKeys[i]).value=v.toFixed(3));
+  }
+  if(!freeActive)clearTimeout(freeTimer);
   controlBusy=e.control.phase==='running';put('controlStatus',e.control.phase==='idle'?'READY':e.control.fixture?'TEST '+e.control.phase.toUpperCase():e.control.phase.toUpperCase());
-  if(e.control.phase!=='idle')put('controlHint',e.control.message);
+  if(e.control.phase!=='idle'){put('controlHint',e.control.message);if(e.control.kind==='preview'||e.control.kind==='free')put('poseHint',e.control.message);}
   if(e.control.phase==='success'||e.control.phase==='failed'){put('link','LOCAL / TELEMETRY');}
   controlButtons();
  }
@@ -132,12 +169,12 @@ events.onmessage=({data})=>{
  if(e.log)log(e.log);
  if(e.status){meta.status=e.status;put('status',e.status);controlButtons()}
  if('prompt' in e){put('hint',e.prompt.replace(/press ENTER/i,'click Sample now'));$('next').hidden=!e.prompt}
- if(e.status==='Recording')put('hint','Move, zoom and rotate freely.');
+ if(e.status==='Recording')put('hint','Live capture continues until Stop.');
  if('busy' in e){
   meta.busy=busy=e.busy;controlButtons();for(const k of ['controller','pose-fixture','fixture','stream','heading','replay','controls','reset'])$(k).disabled=busy;
-  $('stop').disabled=!busy;
+  $('stop').disabled=!busy&&!autoCapture;
   if(!busy){
-   $('next').hidden=true;put('hint',e.status==='Failed'?'See session log below.':'Recording ended. History retained.');
+   $('next').hidden=true;put('hint',e.status==='Waiting for FoC'?'Open an offline land skirmish. Capture will begin automatically.':e.status==='Failed'?'See session log below.':'Recording ended. History retained.');
    if(meta.mode==='heading'&&e.status==='Complete'){
     try{fromHeadingLog(logs.join('\n'));const m=logs[logs.indexOf('Heading geometry consistent')-1].match(/rotatedRight=(\S+) .*screenUp=(\S+)/);
      $('yaw').value=m[1];$('up').value=m[2];put('origin','MEASURED');calibration();
@@ -148,11 +185,17 @@ events.onmessage=({data})=>{
  if(e.frame){active=e.frame.valid;if(e.frame.type==='cameraController')displayPose(active?e.frame:null);put('source',(e.frame.type==='cameraController'?(meta.mode==='pose-fixture'?'POSE FIXTURE':'CONTROLLER'):e.frame.type==='cameraCandidate'?'SINGLE':meta.mode==='fixture'?'SYNTHETIC':'PAIRED')+' · '+(active?'VALID':e.frame.reason.toUpperCase()));if(!active)draw()}
  if(e.sample){
   const [,seq,ms,...xyz]=e.sample.split(' '),position=xyz[0]==='invalid'?null:xyz.slice(0,3).map(Number);
-  points.push({seq:+seq,elapsedMs:+ms,position,...(pose&&position?{focus:pose.focus,rotationRaw:pose.rotationRaw,zoom:pose.zoom,zoomTarget:pose.zoomTarget,bearing:pose.bearing,pitch:pose.pitch,distance:pose.distance}: {})});
+  points.push({seq:+seq,elapsedMs:+ms,position,...(pose&&position?{focus:pose.focus,rotationRaw:pose.rotationRaw,zoom:pose.zoom,zoomTarget:pose.zoomTarget,pitchRaw:pose.pitchRaw,distanceRaw:pose.distanceRaw,fovRaw:pose.fovRaw,bearing:pose.bearing,pitch:pose.pitch,distance:pose.distance}: {})});
+  totalSamples++;if(points.length>12000)points.splice(0,points.length-12000);
   if(position){valid++;streak=0}else longest=Math.max(longest,++streak);
   draw();
  }
 };
+
+
+
+
+
 
 
 

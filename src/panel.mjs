@@ -12,13 +12,19 @@ const port=process.env.EB_DESKTOP==='1'?48732:48731;
 const host='127.0.0.1:'+port, clients=new Set();
 let child, controlChild, captureMode, captureRecording=false, waiting=false, history=[], stopped=false;
 let controlState={phase:"idle",message:"No command submitted"};
+let freeSession=null;
+let autoCapture=port===48732, retryTimer, sessionReset=null, sessionStatus={};
+let autoSettings={mode:"controller",frames:600,interval:50,stability:.05,pair:.02,timeout:500};
 const files=new Map([['/','panel/index.html'],['/icon.svg','panel/icon.svg'],['/ui.mjs','panel/ui.mjs'],['/heading.mjs','src/heading.mjs'],['/style.css','panel/style.css']]);
 function send(obj){
   const data='data: '+JSON.stringify(obj)+'\n\n';
-  if(obj.reset)history=[];
-  history.push(data);
-  // One bounded session, retained for reconnects including discovery and settings.
-  for(const res of clients)res.write(data);
+  if(obj.reset){history=[];sessionReset=data;sessionStatus={};}
+  else {
+    history.push(data);
+    if(history.length>48000)history.splice(0,history.length-48000);
+  }
+  for(const key of ["status","busy","pid","prompt"])if(key in obj)sessionStatus[key]=obj[key];
+  for(const res of clients){res.write(data);if(res.writableLength>16*1024*1024)res.destroy();}
 }
 function launch(cmd,args,env={}){
   const proc=child=spawn(cmd,args,{cwd:root,windowsHide:true,env:{...process.env,...env}});
@@ -27,22 +33,32 @@ function launch(cmd,args,env={}){
   createInterface({input:proc.stderr}).on('line',log=>send({log}));
   return proc;
 }
+function scheduleAuto(delay=3000){
+  clearTimeout(retryTimer);
+  if(!autoCapture||!clients.size)return;
+  retryTimer=setTimeout(()=>{
+    if(!autoCapture||!clients.size)return;
+    if(child||controlChild){scheduleAuto();return;}
+    start(autoSettings);
+  },delay);
+}
 function finish(code){
   child=null;captureMode=null;captureRecording=false;waiting=false;
-  send({status:stopped?'Stopped':code===0?'Complete':'Failed',busy:false,log:'Session ended • '+(stopped?'cancelled':'exit '+code)});
+  send({status:stopped?'Stopped':autoCapture?'Waiting for FoC':code===0?'Complete':'Failed',busy:false,autoCapture,log:'Session ended • '+(stopped?'cancelled':'exit '+code)});
+  scheduleAuto();
 }
 function start({mode,frames,interval,stability,pair,timeout}){
   if(!['controller','stream','heading','fixture','pose-fixture'].includes(mode) ||
     [[frames,20,12000],[interval,20,250],[stability,.001,1],[pair,.001,1],[timeout,300,5000]].some(([n,a,b])=>!Number.isFinite(n)||n<a||n>b) ||
     ![frames,interval,timeout].every(Number.isInteger))throw Error('Invalid acquisition settings');
   stopped=false;captureMode=mode;captureRecording=false;
-  send({reset:true,mode,status:'Starting',busy:true,log:mode.endsWith('fixture')?'Synthetic test':game,settings:{frames,interval,stability,pair,timeout}});
+  send({reset:true,mode,status:'Starting',busy:true,autoCapture,log:mode.endsWith('fixture')?'Synthetic test':game,settings:{frames,interval,stability,pair,timeout}});
   function watch(pid,base){
     const bridge=new Bridge();
     bridge.attach('action',frame=>send({frame}));
     const feed=cameraFeed(bridge,timeout);
     const proc=launch('build/native/x64/camera_watch.exe',pid?(mode==='controller'?[pid,'--controller-stream',base]:[pid,'--'+mode]):[mode==='pose-fixture'?'--pose-fixture':'--gap-fixture'],
-      {EB_FRAMES:String(frames),EB_INTERVAL:String(interval),EB_PAIR:String(pair),EB_STABILITY:String(stability)});
+      {EB_CONTINUOUS:pid&&["controller","stream"].includes(mode)?"1":"0",EB_FRAMES:String(frames),EB_INTERVAL:String(interval),EB_PAIR:String(pair),EB_STABILITY:String(stability)});
     captureRecording=!!pid&&mode==='controller';
     send({status:pid?(mode==='controller'?'Recording':'Discovering'):'Testing',pid});
     createInterface({input:proc.stdout}).on('line',log=>{
@@ -69,34 +85,86 @@ function start({mode,frames,interval,stability,pair,timeout}){
 function updateControl(state){
   controlState=state;send({control:state});
 }
-function zoomControl(data,fixture=false){
+function requestFreeStop(){
+  if(!freeSession||freeSession.stopping)return;
+  freeSession.stopping=true;
+  clearTimeout(freeSession.timer);
+  if(freeSession.proc?.stdin.writable)freeSession.proc.stdin.end("STOP\n");
+  updateControl({...controlState,message:"Stopping free camera; restoring normal render pose",stopping:true});
+}
+function validFreePose(pose){
+  return Array.isArray(pose)&&pose.length===6&&pose.every(Number.isFinite)&&
+    pose.slice(0,3).every(v=>Math.abs(v)<=100000)&&Math.abs(pose[3])<=360&&Math.abs(pose[4])<=89&&Math.abs(pose[5])<=180;
+}
+function sendFreePose(pose){
+  if(!freeSession||freeSession.stopping||!freeSession.proc)throw Error("Free camera is not active");
+  if(!validFreePose(pose))throw Error("Invalid camera pose");
+  freeSession.latest=pose;
+  function flush(){
+    if(!freeSession||freeSession.stopping||!freeSession.proc?.stdin.writable)return;
+    freeSession.timer=null;
+    if(!freeSession.latest)return;
+    if(freeSession.proc.stdin.writableLength>4096){freeSession.timer=setTimeout(flush,33);return;}
+    const value=freeSession.latest;freeSession.latest=null;
+    freeSession.proc.stdin.write("POSE "+value.join(" ")+"\n");
+  }
+  if(!freeSession.timer)freeSession.timer=setTimeout(flush,33);
+}
+function cameraControl(data,kind,fixture=false){
+  const interactive=kind==="free";
+  const preview=kind==="preview"||interactive;
   const zoom=fixture?0.65:data.zoom;
+  const pose=fixture?[1000,2000,300,90,-20,10]:data.pose;
+  const seconds=fixture?0.5:data.seconds;
+  const details=interactive?{kind,pose}:preview?{kind,pose,seconds}:{kind,zoom};
   if(controlChild)throw Error('A camera command is already running');
+  if(interactive&&!fixture&&!clients.size)throw Error("Keep the dashboard connected during free camera");
   if(child&&!(captureRecording&&['controller','stream'].includes(captureMode)))throw Error('Wait for live recording or finish the current diagnostic');
-  if(!fixture&&(port!==48732||!Number.isFinite(zoom)||zoom<0||zoom>1))
-    throw Error('Use the desktop panel and enter a target from 0 to 1');
+  if(!fixture&&port!==48732)throw Error('Live camera control requires the desktop panel');
+  if(!fixture&&!preview&&(!Number.isFinite(zoom)||zoom<0||zoom>1))throw Error('Enter a zoom target from 0 to 1');
+  if(!fixture&&preview&&(!validFreePose(pose)||(!interactive&&(!Number.isFinite(seconds)||seconds<1||seconds>15))))throw Error("Invalid XYZ, bearing, pitch, roll or preview duration");
+  if(interactive)freeSession={proc:null,latest:null,timer:null,stopping:false};
   const output=[];
   const onLine=log=>{
-    output.push(log);send({log:'[zoom] '+log});
+    output.push(log);if(output.length>400)output.shift();send({log:'['+kind+'] '+log});
   };
-  updateControl({phase:'running',zoom,fixture,message:fixture?'Running disposable native fixture':'Switch back to the running land battle now. Waiting up to 20 seconds for active camera updates.'});
+  updateControl({phase:'running',...details,fixture,message:fixture?'Running disposable native fixture':'Switch back to the running land battle now. Waiting up to 20 seconds for active camera updates.'});
   function finishControl(code,confirmed,clean){
     controlChild=null;
+    if(interactive){clearTimeout(freeSession?.timer);freeSession=null;}
     const ok=code===0&&confirmed&&clean;
     const useful=output.filter(l=>l.trim()&&!/^\s*(?:\+|At |CategoryInfo|FullyQualifiedErrorId)/.test(l));
     const detail=useful.slice(-4).join(' | ');
-    updateControl({phase:ok?'success':'failed',zoom,fixture,exitCode:code,confirmed,clean,output,
-      message:ok?(fixture?'Fixture passed; no game changed':'Engine accepted target; original update resumed and debugger detached'):
+    updateControl({phase:ok?'success':'failed',...details,fixture,exitCode:code,confirmed,clean,output,
+      message:ok?(fixture?'Fixture passed; no game changed':preview?'Custom pose copied and normal camera restored':'Engine accepted target; original update resumed and debugger detached'):
       'Command failed (exit '+code+'). '+(detail||'No native output')});
   }
   function observe(pid,base){
     let confirmed=false,clean=false;
     const proc=controlChild=spawn('build/native/x64/camera_observe.exe',
-      fixture?['--entry-self-test']:[pid,base,'--entry-zoom',String(zoom)],
-      {cwd:root,windowsHide:true,detached:true,stdio:['ignore','pipe','pipe']});
+      fixture?[interactive?'--interactive-self-test':preview?'--preview-self-test':'--entry-self-test']:interactive?[pid,base,'--render-interactive',...pose.map(String)]:preview?[pid,base,'--render-preview',...pose.map(String),String(seconds)]:[pid,base,'--entry-zoom',String(zoom)],
+      {cwd:root,windowsHide:true,detached:true,stdio:[interactive?'pipe':'ignore','pipe','pipe']});
+    if(interactive){freeSession.proc=proc;proc.stdin.on('error',()=>{});if(freeSession.stopping)proc.stdin.end('STOP\n');}
     function line(log){
+      if(interactive&&log.startsWith('Free camera pose applied revision=')){
+        const match=/revision=(\d+).* pose=(.*)$/.exec(log);
+        if(match){
+          const current=match[2].split(' ').map(Number);
+          if(validFreePose(current)){
+            updateControl({...controlState,phase:'running',ready:true,appliedPose:current,revision:+match[1],message:'Free camera active'});
+            if(fixture&&+match[1]===1){const session=freeSession;setTimeout(()=>{if(freeSession===session&&!session.stopping)sendFreePose([1100,2100,320,110,-15,5])},1800);}
+            if(fixture&&+match[1]===2)requestFreeStop();
+          }
+        }
+        return;
+      }
+      if(interactive&&log.startsWith('Free camera progress '))return;
       onLine(log);
-      if(/Engine zoom returned\..*verified=1 originalUpdate=resumed/.test(log))confirmed=true;
+      if(preview){
+        const summary=/^Preview writes=(\d+) copies=(\d+) restored=1$/.exec(log);
+        if(summary&&+summary[1]>0&&summary[1]===summary[2])confirmed=true;
+        if(/^Preview progress /.test(log))updateControl({phase:'running',...details,fixture,message:log});
+      }else if(/Engine zoom returned\..*verified=1 originalUpdate=resumed/.test(log))confirmed=true;
       if(/cleanup=ok/.test(log))clean=true;
     }
     createInterface({input:proc.stdout}).on('line',line);
@@ -119,7 +187,8 @@ function zoomControl(data,fixture=false){
       onLine('Process verification failed'+(identity.trim()?': '+identity.trim():''));
       return finishControl(code||2,false,false);
     }
-    onLine('Verified FoC PID '+match[1]+'; launching native EntryZoom');
+    if(interactive&&freeSession.stopping){onLine('Free camera cancelled before launch');return finishControl(0,false,true);}
+    onLine('Verified FoC PID '+match[1]+'; launching native '+kind);
     observe(match[1],match[2]);
   });
 }
@@ -133,24 +202,37 @@ http.createServer(async(req,res)=>{
   }
   if(req.method==='GET'&&req.url==='/events'){
     res.writeHead(200,{'Content-Type':'text/event-stream'});
-    res.write(': ready\n\n'+history.join('')+'data: '+JSON.stringify({control:controlState})+'\n\n');clients.add(res);
-    res.on('close',()=>{clients.delete(res);setTimeout(()=>{if(!clients.size&&child){stopped=true;child.kill();}},5000).unref();});return;
+    res.write(': ready\n\n'+(sessionReset||'')+history.join('')+'data: '+JSON.stringify({...sessionStatus,autoCapture,control:controlState})+'\n\n');clients.add(res);
+    if(autoCapture&&!child)scheduleAuto(0);
+    res.on('close',()=>{clients.delete(res);setTimeout(()=>{if(!clients.size){requestFreeStop();clearTimeout(retryTimer);if(child){stopped=true;child.kill();}}},5000).unref();});return;
   }
   if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json')return res.writeHead(403).end();
   try{
     let body='';for await(const chunk of req){body+=chunk;if(body.length>1024)throw Error('Request too long');}
     const data=JSON.parse(body);
-    if(req.url==='/start'&&!child&&!controlChild)start(data);
-    else if(req.url==='/zoom')zoomControl(data);
-    else if(req.url==='/zoom-test')zoomControl(data,true);
+    if(req.url==='/start'&&!child&&!controlChild){clearTimeout(retryTimer);autoCapture=data.mode==='controller'&&port===48732;if(autoCapture)autoSettings={...data};start(data);}
+    else if(req.url==='/zoom')cameraControl(data,'zoom');
+    else if(req.url==='/zoom-test')cameraControl(data,'zoom',true);
+    else if(req.url==='/preview')cameraControl(data,'preview');
+    else if(req.url==='/preview-test')cameraControl(data,'preview',true);
+    else if(req.url==='/free-camera/start')cameraControl(data,'free');
+    else if(req.url==='/free-camera/test')cameraControl(data,'free',true);
+    else if(req.url==='/free-camera/pose')sendFreePose(data.pose);
+    else if(req.url==='/free-camera/stop'&&freeSession)requestFreeStop();
     else if(req.url==='/next'&&waiting&&child){waiting=false;send({prompt:'',status:'Sampling'});child.stdin.write('\n');}
-    else if(req.url==='/stop'&&child){stopped=true;child.kill();}
+    else if(req.url==='/stop'&&(child||autoCapture)){autoCapture=false;clearTimeout(retryTimer);stopped=true;send({autoCapture:false});if(child)child.kill();else send({status:'Stopped',busy:false});}
     else throw Error('Action unavailable');
     res.end('OK');
-  }catch(e){if(req.url==='/zoom'||req.url==='/zoom-test')send({log:'[zoom rejected] '+e.message});res.writeHead(400).end(e.message);}
+  }catch(e){if(/^\/(zoom|preview)(-test)?$/.test(req.url))send({log:'[camera control rejected] '+e.message});res.writeHead(400).end(e.message);}
 }).listen(port,'127.0.0.1',()=>console.log('Empire Battlefront panel - native zoom v2 - http://'+host));
-process.on('SIGINT',()=>{if(controlChild){console.log('Camera command still running. Wait for cleanup before stopping this server.');return;}process.exit(0);});
+process.on('SIGINT',()=>{if(controlChild){requestFreeStop();console.log('Camera command still running. Wait for cleanup before stopping this server.');return;}process.exit(0);});
 process.on('exit',()=>child?.kill());
+
+
+
+
+
+
 
 
 

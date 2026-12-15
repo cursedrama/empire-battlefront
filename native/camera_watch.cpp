@@ -177,9 +177,11 @@ Sample inspectSingle(HANDLE h,uintptr_t addr,Vec& v){
 }
 int streamCamera(HANDLE h,uintptr_t addr,unsigned count=sampleCount,void (*prepare)(unsigned)=nullptr,bool single=false){
     auto start=GetTickCount64();
+    const bool continuous=option(L"EB_CONTINUOUS",0,0,1)==1 && !prepare;
     unsigned misses=0,total=0,longest=0;
     Sample previous=Sample::ok;
-    for(unsigned i=0;i<count;i++){
+    for(unsigned i=0;continuous||i<count;i++){
+        if(continuous){DWORD exit=0;if(!GetExitCodeProcess(h,&exit)||exit!=STILL_ACTIVE)return 3;}
         Vec v{},b{};
         if(prepare)prepare(i);
         auto status=single?inspectSingle(h,addr,v):inspectPair(h,addr,v,b);
@@ -202,6 +204,7 @@ int streamCamera(HANDLE h,uintptr_t addr,unsigned count=sampleCount,void (*prepa
         else std::cout<<"invalid";
         std::cout<<std::endl;
         if(!std::cout)return 4;
+        if(continuous&&misses>=100){std::cerr<<"Camera tracking unavailable for 100 consecutive samples.\n";return 3;}
         Sleep(intervalMs);
     }
     std::cout<<"Tracking valid="<<count-total<<"/"<<count<<" longestGapSamples="<<longest<<" finalGapSamples="<<misses<<std::endl;
@@ -383,11 +386,11 @@ int discover(HANDLE h,bool stream,bool heading){
             }
             if(!passed){std::cerr<<"Reverse check unsuccessful. Repeat discovery with a longer RIGHT move.\n";return 2;}
 
-            std::cout<<"Recording "<<sampleCount<<" single-transform diagnostic samples. Move, zoom and rotate freely.\n"<<std::flush;
+            std::cout<<"Recording single-transform diagnostic samples. Move, zoom and rotate freely.\n"<<std::flush;
             return streamCamera(h,hits[lone],sampleCount,nullptr,true);
         }
 
-        std::cout<<"Recording "<<sampleCount<<" samples. Move and zoom in FoC.\n";
+        std::cout<<"Recording paired camera samples. Move and zoom in FoC.\n";
         return streamCamera(h,selected);
     }
     return 0;
@@ -452,10 +455,25 @@ int test(){
     std::cout<<"camera affine matrix self-test: OK\n";return 0;
 }
 int main(int argc,char**argv){
+    if(argc==2&&std::string(argv[1])=="--controller-fixture"){
+        auto buf=static_cast<unsigned char*>(VirtualAlloc(nullptr,0xb16000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
+        if(!buf)return 1;
+        uintptr_t base=reinterpret_cast<uintptr_t>(buf);
+        std::array<unsigned char,0x338> mode{};
+        std::array<float,64> data{};
+        data[50]=data[55]=data[60]=1;data[53]=10;data[57]=20;data[61]=30;
+        data[5]=45;data[62]=data[63]=0.5f;data[4]=55;data[12]=460;data[17]=35;
+        uintptr_t modeAddr=reinterpret_cast<uintptr_t>(mode.data()),cam=reinterpret_cast<uintptr_t>(data.data());
+        uintptr_t vt=base+0x8673a0,getter=base+0x3b8190;
+        std::memcpy(buf+0xb15418,&modeAddr,sizeof(modeAddr));std::memcpy(mode.data(),&vt,sizeof(vt));
+        std::memcpy(buf+0x8673a0+0x1e8,&getter,sizeof(getter));std::memcpy(mode.data()+0x330,&cam,sizeof(cam));
+        int result=controllerWatch(GetCurrentProcess(),base,true);
+        VirtualFree(buf,0,MEM_RELEASE);return result;
+    }
     if(argc==2&&std::string(argv[1])=="--pose-fixture"){
-        TacticalPose p{{2120.16f,2509.35f,46.4729f},{2112.99f,2245.6f,423.283f},1.55807f,1,1};
+        TacticalPose p{{2120.16f,2509.35f,46.4729f},{2112.99f,2245.6f,423.283f},1.55807f,1,1,55,460,35};
         emitPose(0,0,&p);Sleep(50);emitPose(1,50,nullptr);Sleep(50);
-        p={{1795.52f,2413.25f,75.0001f},{2031.37f,2294.96f,451.81f},-63.3636f,1,1};
+        p={{1795.52f,2413.25f,75.0001f},{2031.37f,2294.96f,451.81f},-63.3636f,1,1,55,460,35};
         emitPose(2,100,&p);return 0;
     }
     if(argc==2&&(std::string(argv[1])=="--fixture"||std::string(argv[1])=="--gap-fixture")){
@@ -561,6 +579,9 @@ int main(int argc,char**argv){
     }
     return 0;
 }
+
+
+
 
 
 
