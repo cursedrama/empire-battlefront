@@ -1,64 +1,152 @@
 # Empire Battlefront
 
-Experimental, offline-only interoperability research for two separately installed Windows games. This repository contains original bridge code only; it does not distribute either game's executable, assets, or reconstructed content.
+**An experimental crossover between Star Wars: Empire at War – Forces of Corruption and Star Wars Battlefront II (2005).**
 
-## Goal
+The goal is to fight a real-time strategy battle in Empire at War, select an infantry soldier, and take control of that soldier in third person using Battlefront II. The rest of the battle would continue around you, with other units following orders and the AI fighting independently.
 
-The confirmed target is the original Windows Forces of Corruption engine as the RTS host and Battlefront II (2005) as the action guest. Select an existing friendly infantry unit in the RTS battle and temporarily possess it in third person. The RTS simulation, including AI, resource production and reinforcements, continues in real time during possession. The first milestone is a native-engine integration proof of concept, not a playable crossover yet.
+Inspired by [Minecraft Ring](https://github.com/siddoff/Minecraft-Ring), Empire Battlefront aims to connect the two original Windows game engines through a compatibility layer.
 
-## Quick start (bridge simulator)
+> **Development status:** A working free-camera system for Forces of Corruption is available today. The playable crossover and Battlefront II connection are still in development.
 
-Requires Node.js 22+ on Windows. No game files are used by the simulator.
+## What works today
+
+The current prototype runs alongside the original Forces of Corruption game. A local browser dashboard lets you inspect and control its camera during an offline land battle.
+
+| Feature | Status |
+| --- | --- |
+| Automatically connect to the FoC camera | Working |
+| Live camera position, rotation, zoom and focus readings | Working |
+| Change the game's zoom from the dashboard | Working |
+| Independent free-camera position, yaw, pitch and roll | Working |
+| Navigate the free camera with the numpad | Working |
+| Exit free-camera mode and restore the RTS view | Working |
+| Export camera readings and diagnostic logs | Available |
+| Track and control an individual infantry soldier | Planned |
+| Connect Battlefront II to a live RTS battle | Planned |
+
+The camera features have been tested in the original game. Automatic camera tracking has also been verified after a full game restart. The project is experimental and currently targets a specific 64-bit Steam build of Forces of Corruption. Other builds need separate verification.
+
+## How it works
+
+### Current prototype
+
+1. The dashboard finds the running FoC process and verifies that the game version is supported.
+2. A native Windows tool reads the game's camera controller, including its position and orientation. The dashboard receives these readings continuously.
+3. When you start free-camera mode, the native tool intercepts the game's rendering-camera update. It supplies a custom camera position and orientation to the engine's existing camera function.
+4. FoC continues to update the RTS simulation. When you exit free-camera mode, the original camera transform is restored.
+
+Camera control currently uses temporary debugger interception. This can introduce some stuttering. A permanent native adapter is planned to improve responsiveness and reduce overhead.
+
+### Planned crossover
+
+Empire at War will remain responsible for the battlefield, units, AI and combat rules. Battlefront II will handle the third-person player experience. A separate bridge will coordinate which soldier the player controls, synchronize movement and gameplay state, and return control to the RTS engine when the player exits possession.
+
+The bridge simulator already tests basic message exchange and control handoff using mock game adapters. Connecting the two real game processes is a future milestone.
+
+## Try the current prototype
+
+### Requirements
+
+- Windows 10 or 11.
+- A legally installed copy of Star Wars: Empire at War – Gold Pack on Steam, including Forces of Corruption.
+- Node.js 22 or newer.
+- Visual Studio C++ Build Tools with x86/x64 tools and a Windows SDK to compile the native utilities.
+
+Battlefront II is not required to try the current camera dashboard. Use an offline single-player land skirmish. Avoid multiplayer sessions.
+
+### Setup
+
+Open PowerShell on your Windows desktop, then clone and build the project:
 
 ```powershell
+git clone https://github.com/cursedrama/empire-battlefront.git
+cd empire-battlefront
+.\tools\build-native.ps1
 npm test
-npm run demo
-npm start
 ```
 
-See [architecture](docs/architecture.md) for ownership, rendering, native integration and milestones. The demo runs mock RTS and action adapters over a real Windows named pipe. Native DLL adapters have not yet been implemented or validated.
+Start Forces of Corruption and enter an offline land skirmish.
 
-## Native read-only development probe
+Launch the dashboard from the project folder:
 
-The [native probe guide](docs/native-probe.md) documents the pinned executable builds, x86/x64 compilation and synthetic cross-process coordinate tests. Run `tools/build-native.ps1` from PowerShell to compile both probes. The game inspection wrapper checks the installed executable identity before attempting live read-only inspection. The local development watcher identified camera XYZ candidates on Alderaan and Polus. One restart yielded no pair. See [test results and limitations](docs/camera-discovery.md). Camera orientation, unit tracking and live delivery to the coordinator remain open.
+```powershell
+$env:EB_DESKTOP = '1'
+node .\src\panel.mjs "C:\Program Files (x86)\Steam\steamapps\common\Star Wars Empire at War"
+```
 
-Only use offline single-player installations. Do not attach to online sessions. The probes leave game files unchanged.
+Replace the example path with your own Empire at War installation directory. Keep the terminal open and visit [http://127.0.0.1:48732](http://127.0.0.1:48732) in your browser.
 
-## Read-only camera diagnostics
+Camera readings start automatically. You can also use `Debug-Panel.cmd` if the default installation path in `src/panel.mjs` matches your game location.
 
-Build the x64 watcher with tools/build-native.ps1. Run the synthetic stream with
-`node src/camera.mjs --fixture`. For an offline FoC land skirmish, run from the project directory in PowerShell
+### Using the free camera
 
-    & .\tools\watch-foc-camera.ps1 -GameRoot "E:\SteamLibrary\steamapps\common\Star Wars Empire at War" -Stream
+Click **Start free camera** in the dashboard, then switch back to the game. Enable Num Lock to use the following controls:
 
-Hold still during discovery. At the prompts move right, then zoom, stopping before each Enter. After discovery move freely for about 30 seconds. The console prints every twentieth valid sample and any loss of tracking. A normal close clears the last position. This uses an in-process diagnostic action receiver only. It does not connect to Battlefront or change either game.
-If prompted after zoom, move LEFT without rotating or zooming, stop for two seconds and press Enter. The cameraCandidate event marks an unpaired diagnostic reading.
-Use -Heading instead of -Stream for a guided test of planar movement directions after rotation. See docs/camera-discovery.md.
-Heading mode proceeds directly from zoom to rotation, then right and screen-up movement. Only -Stream may ask for a left move.
-Convert one saved heading log into planar unit vectors with Get-Content -Raw .\heading.txt | node .\src\heading.mjs from the repository root. The calibration applies only at the measured orientation.
+| Numpad keys | Action |
+| --- | --- |
+| 8 / 2 | Move forward / backward |
+| 4 / 6 | Strafe left / right |
+| 9 / 3 | Move up / down |
+| 7 / 1 | Turn left / right |
+| Multiply / Divide | Tilt up / down |
+| Decimal / 0 | Roll |
 
-## Local camera dashboard
+You can also edit the six pose values directly in the dashboard. The free camera stays active until you click **Exit free camera**. The telemetry graphs currently show the underlying RTS camera, while the free-camera section displays the custom render pose.
 
-For live testing double-click Debug-Panel.cmd on the Windows desktop and open http://127.0.0.1:48732. The separate development server started with npm run panel uses http://127.0.0.1:48731 and may have limited process visibility. Use Node 22 and the rebuilt x64 watcher. To override the default E: Steam location pass the game root as the first argument to node src/panel.mjs. Stop the server with Ctrl+C.
+### Troubleshooting
 
-The initial trace is 30 rounded console observations from the 600-frame single-transform run. Its map was not recorded. The reference angles come from a separate heading run. Replay is accelerated. Gap test uses a synthetic native fixture (2 accepted frames, 21 rejected). These modes require no game. Export JSON saves the current observations and log locally. Export before switching modes.
+- If the dashboard is waiting for FoC, check that a supported offline land skirmish is running and that the installation path is correct.
+- If camera controls are unavailable at first, wait for the live capture to connect.
+- Switch back to FoC after starting camera control. Rendering may pause while the game is in the background.
+- Use **Exit free camera** before closing the dashboard to allow the native tool to detach cleanly.
 
-The desktop panel automatically starts continuous Direct capture when opened and retries if a land battle is not yet available. Use Stop to pause acquisition and Resume direct capture to restart. Manual discovery and Calibrate remain available after stopping. The panel verifies the path and build using tools/watch-foc-camera.ps1. Perform each displayed movement in FoC, wait for it to settle and click Sample now in the dashboard. Use Stop to cancel. Closing all dashboard tabs stops acquisition after five seconds. All tabs share one session.
+## Development roadmap
 
-The interval sets the sampling rate. Live dashboard capture has no recording timeout; only the latest 12,000 points are retained in browser exports. Settle tolerance controls stationary checks, pair tolerance bounds per-axis disagreement, and stale time clears the displayed position when data stops. The plot shows the most recent 600 points. Acquisition settings apply at session start. The editable angles and move inputs transform planar displacements locally. They never change the game. Calibration loads only on a successful consistent result. Manual calibration needs refreshing after turning; Direct capture derives angles continuously. The heading and position panels do not provide a live Battlefront connection.
+| Stage | Goal |
+| --- | --- |
+| Complete | FoC camera telemetry, native zoom control and interactive free camera |
+| Next | Identify selected infantry units and track individual soldiers |
+| Planned | Attach a third-person camera to a soldier and validate movement and terrain interaction |
+| Planned | Develop the native Battlefront II (2005) adapter and calibrate both coordinate systems |
+| Planned | Transfer player control of one existing soldier while the RTS battle continues |
+| Planned | Synchronize movement, animation and combat events between engines |
+| Planned | Investigate collision proxies, camera alignment and depth-aware rendering |
 
-An experimental read-only -Controller mode samples the FoC land camera without calibration prompts. See docs/camera-discovery.md for evidence and validation steps.
-Direct capture is now the preferred telemetry mode (user-confirmed after a full game restart) in the desktop panel (port 48732). It uses the verified camera controller, requires no calibration, and reports eye/focus coordinates, raw rotation, derived look angles and zoom. Pose test checks the stream without a game. Restart the panel launcher after updating.
+The first playable milestone is a single controllable infantry soldier within a running FoC land battle. Vehicle possession, large-scale multiplayer and broader game modes are beyond that initial goal.
 
-Native function-based camera control is under development. See docs/camera-control.md for the dispatcher fixture and engine function evidence; the live dashboard remains read-only.
-Use -Observe in the offline game when investigating native camera-update calls. See docs/camera-control.md for debugger behavior and cleanup. It is separate from Direct capture.
-Use -HookProbe to verify an in-process camera callback, or -HookZoom 0.65 for an explicit one-shot zoom change through the engine method. Both start with a short observer run. See docs/camera-control.md.
-If the native message callback does not respond, use -EntryZoom 0.65 for the temporary debugger-based engine-call test. It is an experimental offline diagnostic, not a persistent hook.
-The first live EntryZoom command succeeded. Use the desktop dashboard Native camera control section to apply a normalized zoom target. A temporary debugger runs one command; position and rotation remain read-only. Restart Debug-Panel.cmd to load the updated server.
+## Further reading
 
-The official debug kit and verified DIA symbol inventory now identify controller pitch, distance and FOV. Direct capture includes these provisional raw fields. See docs/debug-symbol-mapping.md; retail unit selection mapping is next.
+For contributors interested in the technical implementation:
 
-The retail render setter passed 30/30 live read-only copies. An experimental -PreviewPose X,Y,Z,bearing,pitch,roll -PreviewSeconds 8 test supplies a custom rigid transform through the verified native setter; see docs/debug-symbol-mapping.md.
-Live free-camera preview passed 2647/2647 custom transforms. The desktop dashboard now exposes six editable pose values under Free-camera preview. Select a duration, copy the current pose if desired, then Preview pose and switch back to FoC.
-Interactive free camera now has no duration cap. Start it in the desktop panel, edit pose values or use the foreground numpad controls, then select Exit free camera. Timed preview is still available. See docs/camera-control.md.
-The user confirmed persistent interactive free-camera mode works in the original FoC engine. The next gameplay milestone is identifying a selected infantry member and linking the rendering camera to that unit.
+- [Project architecture and milestones](docs/architecture.md)
+- [Native development probes and supported builds](docs/native-probe.md)
+- [Camera discovery and live telemetry research](docs/camera-discovery.md)
+- [Native camera control](docs/camera-control.md)
+- [Debug-symbol mapping](docs/debug-symbol-mapping.md)
+- [Bridge protocol](docs/protocol.md)
+- [External reverse-engineering references](docs/reverse-engineering-references.md)
+
+Run `npm run demo` to try the mock bridge without either game. The diagnostic dashboard can also be started with `npm run panel` on port 48731 for offline replay and synthetic tests.
+
+## Acknowledgements
+
+This project benefits from the work of other game-modding and reverse-engineering communities. Thank you to the authors and contributors of these projects.
+
+| Project | Contribution to our research |
+| --- | --- |
+| [Minecraft Ring](https://github.com/siddoff/Minecraft-Ring) by siddoff | Inspiration for connecting two running game engines through a shared compatibility layer. |
+| [FoCAPI](https://github.com/drewcav96/FoCAPI) by drewcav96 | Native FoC function references, Lua hooks and engine structure research. Its approach to using debug symbols helped guide our own investigation. |
+| [Empire at War Revised](https://github.com/EaW-Revised/EaW-Revised) | In-depth research into the original engine's camera behavior, unit movement, frame scheduling and Lua interfaces. |
+| [Empire at War Browser Edition](https://github.com/Glenn332/Empire-At-War-Browser-Edition) by Glenn332 | References for tactical camera parameters, original file formats and RTS engine behavior. |
+| [SWBF2O](https://github.com/adesas/swbf2o) by adesas | Background research into Battlefront II's browser implementation and potential integration approaches. |
+| [EaW EmmyLuaDoc](https://github.com/AlamoEngine-Tools/eaw-emmyluadoc) and [EaW modding documentation](https://github.com/AlamoEngine-Tools/eaw-doc-pages) | Documentation of the original game's Lua commands, object methods and modding interfaces. |
+| [PetroglyphTools](https://github.com/AlamoEngine-Tools/PetroglyphTools), [EaW Schema](https://github.com/AlamoEngine-Tools/eaw-schema) and [EaW Edit](https://github.com/AlamoEngine-Tools/pg-starwarsgame-lsp) | References for game file formats, XML schemas and Lua development tools. |
+| [REA](https://github.com/morluto/rea) and [Ghidra](https://github.com/NationalSecurityAgency/ghidra) | Reverse-engineering tools used during development. |
+
+Special thanks to [Petroglyph Games](https://www.petroglyphgames.com/eawmodtool/) for providing the official 64-bit FoC debug kit and symbols, which made identifying engine classes and camera functions possible.
+
+The projects above have informed our research and design. Their source is not bundled as a runtime dependency. See [external reverse-engineering references](docs/reverse-engineering-references.md) for the technical details and distinctions between verified findings and future research.
+
+## Note
+
+Empire Battlefront is an independent fan project. It contains original bridge and diagnostic code. It does not distribute the games, their assets or their debug executables. A legitimate copy of each game will be required for the intended crossover.
