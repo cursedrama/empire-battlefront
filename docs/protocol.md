@@ -14,3 +14,10 @@ Examples:
     {"v":1,"seq":3,"type":"release","lease":1}
 
 Coordinates are provisional metres, Y-up, right-handed. Add camera/velocity and event identifiers only when native probes establish reliable semantics.
+
+
+## Camera diagnostics
+
+The local watcher emits @camera followed by sequence, elapsed milliseconds and either three native FoC coordinates or invalid. Each stream starts a new ordering window. Sequence must increase and elapsed time cannot decrease. The coordinator sends the local action receiver a v1 camera event with valid=true, seq, elapsedMs, position and space=foc-native. An active position expires with valid=false and reason invalid, timeout (500 ms without a frame), or closed. Discard the previous position immediately. No possession lease is involved. This event is internal and unavailable on the development pipe.
+
+A single unpaired transform passing the additional movement check uses @candidate and cameraCandidate for both data and loss events. Matching the camera frame schema does not establish camera identity. Keep candidate events diagnostic only. A stream cannot switch between sources.

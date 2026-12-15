@@ -87,7 +87,8 @@ int main(int argc,char** argv) {
     if(!QueryFullProcessImageNameW(process.h,0,path,&n)){return 1;}
     const wchar_t* name=std::wcsrchr(path,L'\\'); if(!name||_wcsicmp(name+1,L"StarWarsG.exe")!=0){std::cerr<<"Unexpected image\n";return 2;}
     std::vector<Region> regions; size_t scanned=0; unsigned long long eligible=0;
-    prompt("A: Keep the camera still in an offline land skirmish; do not issue commands.");
+    std::cout<<"Use movement keys or screen-edge scrolling only. Do not rotate, zoom or order units during A-G. Stop fully before pressing ENTER.\n";
+    prompt("A: Start away from the map edges. Hold the camera still.");
     for(uintptr_t addr=0;;) {
         MEMORY_BASIC_INFORMATION mbi{}; if(!VirtualQueryEx(process.h,reinterpret_cast<LPCVOID>(addr),&mbi,sizeof(mbi)))break;
         uintptr_t base=reinterpret_cast<uintptr_t>(mbi.BaseAddress), next=base+mbi.RegionSize;
@@ -116,7 +117,7 @@ int main(int argc,char** argv) {
             r.stable[off/4]=std::isfinite(a)&&std::isfinite(b)&&std::abs(a-b)<=0.005f;
         }
     }
-    prompt("C: Pan camera horizontally (one direction), stop fully, then return here. Do not zoom or move units.");
+    prompt("C: Move RIGHT across the battlefield. Stop without rotating or zooming.");
     size_t count=0, omitted=0;
     for(auto& r:regions){
         if(r.baseline.empty()||!readable(process.h,r.base,r.size,bytes)){r.baseline.clear();r.stable.clear();continue;}
@@ -129,14 +130,14 @@ int main(int argc,char** argv) {
         }
         std::vector<unsigned char>().swap(r.baseline);std::vector<unsigned char>().swap(r.stable);
     }
-    std::cout<<"After first pan: "<<count<<" retained; "<<omitted<<" omitted by cap.\n";
+    std::cout<<"After moving right: "<<count<<" retained; "<<omitted<<" omitted by cap.\n";
     prompt("D: Leave the camera in the same new location. Wait two seconds.");
     for(auto& r:regions){
         if(r.candidates.empty())continue;
         if(!readable(process.h,r.base,r.size,bytes)){r.candidates.clear();continue;}
         r.candidates.erase(std::remove_if(r.candidates.begin(),r.candidates.end(),[&](const Candidate& c){return !stable(c.b,vecAt(bytes,c.offset));}),r.candidates.end());
     }
-    prompt("E: Pan in a DIFFERENT direction (e.g. vertical on screen), stop fully, then return here. Do not zoom.");
+    prompt("E: Move toward the TOP of the screen across the battlefield. Stop without rotating or zooming.");
     for(auto& r:regions){
         if(r.candidates.empty())continue;
         if(!readable(process.h,r.base,r.size,bytes)){r.candidates.clear();continue;}
@@ -149,7 +150,7 @@ int main(int argc,char** argv) {
         if(!readable(process.h,r.base,r.size,bytes)){r.candidates.clear();continue;}
         r.candidates.erase(std::remove_if(r.candidates.begin(),r.candidates.end(),[&](const Candidate& c){return !stable(c.c,vecAt(bytes,c.offset));}),r.candidates.end());
     }
-    prompt("G: Reverse the second pan (from E back toward C), stop fully. Approximately the same distance; do not zoom.");
+    prompt("G: Move toward the BOTTOM of the screen about the same distance as in E. Stop near the location from C.");
     struct Ranked {uintptr_t address;Candidate c;};
     std::vector<Ranked> ranked;
     for(auto& r:regions){

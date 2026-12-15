@@ -1,6 +1,6 @@
 # Architecture decision record - 001
 
-Status: gameplay direction confirmed; transport prototype and x86/x64 native read-only fixture tests validated. Live game telemetry is pending.
+Status: gameplay direction confirmed; transport prototype and x86/x64 native read-only fixture tests validated. Calibration-free FoC land camera telemetry works across a full game restart (user-confirmed). Eye and focus, controller rotation and zoom, and derived look angles are available. Render projection, soldier telemetry, possession and Battlefront integration remain pending.
 
 ## Native target
 
@@ -51,4 +51,5 @@ Rendering: Minecraft Ring demonstrates runtime collision proxies and depth compo
 - How to expose collision and camera data in each original engine.
 
 References: [Minecraft Ring](https://github.com/siddoff/Minecraft-Ring), [SWBF2O](https://github.com/adesas/swbf2o), [Empire at War Browser Edition](https://github.com/Glenn332/Empire-At-War-Browser-Edition). No upstream source code copied.
+
 
