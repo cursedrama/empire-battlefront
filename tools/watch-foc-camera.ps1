@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory)][string]$GameRoot,
     [string[]]$Addresses,
     [switch]$Rotation,
-    [switch]$RenderProbe, [double[]]$PreviewPose, [ValidateRange(1,15)][double]$PreviewSeconds = 8, [switch]$HookProbe, [ValidateRange(0,1)][double]$EntryZoom, [ValidateRange(0,1)][double]$HookZoom, [switch]$Observe, [switch]$Controller, [switch]$VerifyOnly, [switch]$Heading, [switch]$Stream, [switch]$Discover
+    [switch]$RenderProbe, [double[]]$PreviewPose, [ValidateRange(1,15)][double]$PreviewSeconds = 8, [switch]$HookProbe, [ValidateRange(0,1)][double]$EntryZoom, [ValidateRange(0,1)][double]$HookZoom, [switch]$Observe, [switch]$Controller, [switch]$Units, [switch]$VerifyOnly, [switch]$Heading, [switch]$Stream, [switch]$Discover
 )
 $ErrorActionPreference = 'Stop'
 $root = [IO.Directory]::GetParent($PSScriptRoot).FullName
@@ -27,7 +27,7 @@ if ($VerifyOnly) {
     return
 }
 if ($PreviewPose -or $RenderProbe -or $Observe -or $HookProbe -or $PSBoundParameters.ContainsKey("HookZoom") -or $PSBoundParameters.ContainsKey("EntryZoom")) {
-    if ($Controller -or $Heading -or $Stream -or $Discover -or $Addresses -or $Rotation) { throw "Use -Observe alone with -GameRoot." }
+    if ($Units -or $Controller -or $Heading -or $Stream -or $Discover -or $Addresses -or $Rotation) { throw "Use -Observe alone with -GameRoot." }
     $observer = [IO.Path]::Combine($root, 'build\native\x64\camera_observe.exe')
     if (-not [IO.File]::Exists($observer)) { throw 'Run tools/build-native.ps1 first.' }
     $base = $matches[0].MainModule.BaseAddress.ToInt64()
@@ -48,6 +48,9 @@ if ($PreviewPose -or $RenderProbe -or $Observe -or $HookProbe -or $PSBoundParame
         if ($Observe) { throw "Use -HookProbe alone." }
         & $observer $matches[0].Id $base --hook-probe
     } else { & $observer $matches[0].Id $base }
+} elseif ($Units) {
+    if ($Controller -or $Heading -or $Stream -or $Discover -or $Addresses -or $Rotation) { throw "Use -Units alone with -GameRoot." }
+    & $watcher $matches[0].Id --selection $matches[0].MainModule.BaseAddress.ToInt64()
 } elseif ($Controller) {
     if ($Heading -or $Stream -or $Discover -or $Addresses -or $Rotation) { throw "Use -Controller alone with -GameRoot." }
     & $watcher $matches[0].Id --controller $matches[0].MainModule.BaseAddress.ToInt64()
@@ -71,16 +74,3 @@ if ($PreviewPose -or $RenderProbe -or $Observe -or $HookProbe -or $PSBoundParame
     & $watcher $matches[0].Id --base "$moduleBase"
 }
 if ($LASTEXITCODE -ne 0) { throw 'Camera diagnostic or control operation failed. See output above.' }
-
-
-
-
-
-
-
-
-
-
-
-
-

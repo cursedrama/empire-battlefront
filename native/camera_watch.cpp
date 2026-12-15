@@ -395,9 +395,10 @@ int discover(HANDLE h,bool stream,bool heading){
     }
     return 0;
 }
+#include "selection.inc"
 #include "controller.inc"
 int test(){
-    if(!poseTest())return 1;
+    if(!poseTest()||!selectionTest())return 1;
     if(!headingCheck({0,0,0},{100,0,0},{0,0,0},{50,50,0},{0,100,0})||
        headingCheck({0,0,0},{100,0,0},{0,0,0},{50,50,0},{100,100,0})||
        headingCheck({0,0,0},{100,0,0},{0,0,0},{50,0,0},{50,50,0}))return 1;
@@ -504,6 +505,11 @@ int main(int argc,char**argv){
         if(!base||*end||base>UINTPTR_MAX-0xb15418)return 2;
         return controllerWatch(process.h,base,std::string(argv[2])=="--controller-stream");
     }
+    if(argc==4&&std::string(argv[2])=="--selection"){
+        auto base=std::strtoull(argv[3],&end,10);
+        if(!base||*end||base>UINTPTR_MAX-0xb15418)return 2;
+        return selectionWatch(process.h,base);
+    }
     if(autoPair){
         sampleCount=static_cast<unsigned>(option(L"EB_FRAMES",600,20,12000));
         intervalMs=static_cast<unsigned>(option(L"EB_INTERVAL",50,20,250));
@@ -579,16 +585,3 @@ int main(int argc,char**argv){
     }
     return 0;
 }
-
-
-
-
-
-
-
-
-
-
-
-
-

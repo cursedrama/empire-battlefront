@@ -45,6 +45,8 @@ foreach ($arch in @('x86','x64')) {
             $observeCommand = 'call "' + $dev + '" -arch=x64 -host_arch=x64 && cl /nologo /std:c++17 /EHsc /W4 /O2 /Fe:camera_observe.exe "' + $observeSource + '"'
             & cmd.exe /d /c $observeCommand
             if ($LASTEXITCODE -ne 0) { throw 'Camera observer build failed.' }
+            & .\camera_observe.exe --follow-self-test
+            if ($LASTEXITCODE -ne 0) { throw 'Follow camera self-test failed.' }
             # Debugger attachment is tested explicitly with --self-test.
             $refsSource = Join-Path $root 'native\camera_refs.cpp'
             $refsCommand = 'call "' + $dev + '" -arch=x64 -host_arch=x64 && cl /nologo /std:c++17 /EHsc /W4 /O2 /Fe:camera_refs.exe "' + $refsSource + '"'
@@ -55,7 +57,3 @@ foreach ($arch in @('x86','x64')) {
         }
     } finally { Pop-Location }
 }
-
-
-
-

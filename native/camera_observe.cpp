@@ -31,6 +31,11 @@ struct Handle {
 template<class T> bool read(HANDLE h,uintptr_t a,T& v){
     SIZE_T n=0;return ReadProcessMemory(h,reinterpret_cast<const void*>(a),&v,sizeof(v),&n)&&n==sizeof(v);
 }
+using Vec=std::array<float,3>;
+void print(const Vec& v){std::cout<<"["<<v[0]<<","<<v[1]<<","<<v[2]<<"]";}
+#include "selection.inc"
+#include "follow.hpp"
+#include "movement.hpp"
 struct Slot {
     DWORD tid;
     HANDLE thread;
@@ -58,6 +63,101 @@ class Observer {
     float interactivePose_[6]{};
     ULONGLONG lastKeyTick_=0,lastPoseReport_=0;
     bool keyMoving_=false;
+    bool following_=false; ULONGLONG followFixtureStart_=0;
+    FollowCamera orbit_{};
+    SoldierTrack soldier_{}; std::string facingSource_;
+    bool previewInput_=false,previewPad_=false;
+    ULONGLONG nextIntent_=0;
+    int inputMask_=-1;
+    void samplePreviewKeys(){
+        DWORD foreground=0;
+        GetWindowThreadProcessId(GetForegroundWindow(),&foreground);
+        int mask=0;
+        std::string keys;
+        if(!fixture_&&foreground==pid_){
+            mask=16;
+            for(int i=0;i<4;++i){
+                const char key=(previewPad_?"8456":"WASD")[i];
+                const int vk=previewPad_?VK_NUMPAD0+(key-'0'):key;
+                if(GetAsyncKeyState(vk)&0x8000){mask|=1<<i;keys+=key;}
+            }
+        }
+        if(mask!=inputMask_){
+            inputMask_=mask;nextIntent_=0;
+            std::cout<<"Preview keys "<<(!mask?"unfocused":keys.empty()?"idle":keys.c_str())<<"\n"<<std::flush;
+        }
+    }
+    void reportIntent(const SelectedObject& target,const SelectionRoot& root,
+                      const std::vector<SelectedObject>& objects,ULONGLONG now){
+        if(!previewInput_||now<nextIntent_)return;
+        nextIntent_=now+100;
+        const bool active=(inputMask_&16)!=0;
+        const int forward=int(bool(inputMask_&1))-int(bool(inputMask_&4));
+        const int right=int(bool(inputMask_&8))-int(bool(inputMask_&2));
+        auto intent=proposeMove(target.position,interactivePose_[3],forward,right);
+        // Test the parent hypothesis only against the already validated selection.
+        uintptr_t parent{},manager{};
+        std::string team="unknown";
+        if(!fixture_&&selectionRead(process_,target.address,0x2b8,manager)&&manager==root.manager&&
+           selectionRead(process_,target.address,0x2b0,parent)){
+            for(const auto& obj:objects)
+                if(obj.address==parent&&obj.typeName=="STORMTROOPER_TEAM"&&obj.owner==root.player)
+                    team=std::to_string(obj.id);
+        }
+        if(!fixture_){
+            for(const auto& obj:objects){
+                if(obj.typeName!="STORMTROOPER_TEAM"||obj.owner!=root.player||
+                   !containsMember(process_,obj.address,target.address))continue;
+                const auto roster=std::to_string(obj.id);
+                if(team==roster){
+                    auto reason=formationReading(process_,base_,target,obj,intent.destination);
+                    if(reason)std::cout<<"Formation unavailable "<<reason<<"\n";
+                }
+                team=team==roster?roster+"(both)":team=="unknown"?roster+"(roster)":"conflict";
+                break;
+            }
+        }
+        std::cout<<"Intent "<<target.id<<" "<<team<<" "<<active<<" "<<forward<<" "<<right
+                 <<" "<<intent.destination[0]<<" "<<intent.destination[1]<<" "<<intent.destination[2]<<"\n"<<std::flush;
+    }
+    bool followSample(ULONGLONG now){
+        if(previewInput_)samplePreviewKeys();
+        SelectionRoot root{};
+        std::vector<SelectedObject> objects;
+        if(fixture_){
+            if(!followFixtureStart_)followFixtureStart_=now;
+            const auto elapsed=now-followFixtureStart_;
+            if(elapsed<1400)objects.push_back({1,40165,0,{1000,2000+float(elapsed>500?elapsed-500:0)*0.02f,300},"SQUAD_STORMTROOPER"});
+        }else if(!readSelection(process_,base_,root,objects)){
+            return orbit_.tick&&now-orbit_.tick<200;
+        }
+        auto target=soldier_.update(root,objects);
+        if(!target){
+            if(previewInput_)std::cout<<"Preview selection "<<(objects.empty()?"empty":"tracked member absent")<<"\n"<<std::flush;
+            return false;
+        }
+        Vec direction{};
+        std::string source="fixed";
+        if(orbit_.automatic){
+            // Candidate retail fields following Position. Validate before use.
+            float angle{};
+            if(fixture_){direction={1,0,0};source="fixture";}
+            else if(selectionRead(process_,target->address,0x90,direction)&&facingAngle(direction,angle))source="display";
+            else if(selectionRead(process_,target->address,0x84,direction)&&facingAngle(direction,angle))source="gameplay";
+            else {direction={};source=orbit_.hasHeading?"holding":"unavailable";}
+            uint32_t id{};
+            if(!fixture_&&(!selectionRead(process_,target->address,0x50,id)||id!=target->id))return false;
+        }
+        if(!orbit_.sample(target->position,now,interactivePose_,previewMatrix_,direction))return false;
+        if(orbit_.hasTravel)source=now-orbit_.lastTravel<250?"movement":"last movement";
+        reportIntent(*target,root,objects,now);
+        if(orbit_.topDown)source="top-down";
+        if(source!=facingSource_){
+            facingSource_=source;std::cout<<"Facing source "<<source<<"\n"<<std::flush;
+        }
+        ++revision_;
+        return true;
+    }
     void moveInteractive(ULONGLONG now){
         if(fixture_||!previewUntil_)return;
         DWORD foregroundPid=0;GetWindowThreadProcessId(GetForegroundWindow(),&foregroundPid);
@@ -98,7 +198,12 @@ class Observer {
         }
         DWORD available=0;
         if(!PeekNamedPipe(inputPipe_,nullptr,0,nullptr,&available,nullptr)){stopInteractive();return;}
-        moveInteractive(now);
+        if(following_){
+            if(now-orbit_.tick>=16&&!followSample(now)){
+                std::cout<<"Follow target lost. Restoring RTS camera.\n"<<std::flush;
+                stopInteractive();return;
+            }
+        }else moveInteractive(now);
         if(!available)return;
         char bytes[1024];DWORD got=0;
         if(!ReadFile(inputPipe_,bytes,available<sizeof(bytes)?available:sizeof(bytes),&got,nullptr)||!got){stopInteractive();return;}
@@ -110,6 +215,24 @@ class Observer {
             if(line.size()>256)continue;
             std::istringstream in(line);in.imbue(std::locale::classic());
             std::string op,extra;float v[6]{};
+            if(following_){
+                if(line=="INPUT 1"||line=="INPUT 2"||line=="INPUT 0"){
+                    previewPad_=line=="INPUT 2";previewInput_=line!="INPUT 0";nextIntent_=0;inputMask_=-1;
+                    if(previewInput_)std::cout<<"Input layout "<<(previewPad_?"numpad":"wasd")<<"\n";
+                    std::cout<<"Input preview "<<previewInput_<<"\n"<<std::flush;
+                    continue;
+                }
+                FollowCamera next=orbit_;
+                if((in>>op>>next.distance>>next.height>>next.bearing>>next.smoothing)&&
+                    op=="FOLLOW"){
+                    in>>std::ws;
+                    if(!in.eof()&&!(in>>next.automatic))continue;
+                    in>>std::ws;
+                    if(!in.eof()&&!(in>>next.topDown))continue;
+                    if(!(in>>extra)&&next.valid())orbit_=next;
+                }
+                continue;
+            }
             if(!(in>>op>>v[0]>>v[1]>>v[2]>>v[3]>>v[4]>>v[5])||op!="POSE"||(in>>extra))continue;
             bool finite=true;for(float a:v)finite&=std::isfinite(a);
             if(!finite||std::abs(v[3])>360||std::abs(v[4])>89||std::abs(v[5])>180)continue;
@@ -196,7 +319,7 @@ class Observer {
                 ++previewCopies_;
                 if(interactive_&&sample.revision!=appliedRevision_){
                     appliedRevision_=sample.revision;auto now=GetTickCount64();
-                    if(!keyMoving_||now-lastPoseReport_>=100){
+                    if((!following_&&!keyMoving_)||now-lastPoseReport_>=100){
                         lastPoseReport_=now;std::cout<<"Free camera pose applied revision="<<appliedRevision_<<" eye=["<<sample.matrix[3]<<","<<sample.matrix[7]<<","<<sample.matrix[11]<<"] pose=";
                         for(int i=0;i<6;++i)std::cout<<(i?" ":"")<<sample.pose[i];
                         std::cout<<"\n"<<std::flush;
@@ -356,6 +479,14 @@ public:
         inputPipe_=GetStdHandle(STD_INPUT_HANDLE);
         if(!inputPipe_||inputPipe_==INVALID_HANDLE_VALUE||GetFileType(inputPipe_)!=FILE_TYPE_PIPE)return false;
         configurePreview(m,0);std::memcpy(interactivePose_,pose,sizeof(interactivePose_));interactive_=true;return true;
+    }
+    bool configureFollow(FollowCamera settings){
+        orbit_=settings;following_=true;
+        if(!followSample(GetTickCount64())){
+            std::cerr<<"Select a locally owned Stormtrooper squad in a land battle first.\n";return false;
+        }
+        std::cout<<"Following soldier "<<soldier_.id<<"\n"<<std::flush;
+        return true;
     }
     bool interactiveDeadline(ULONGLONG start){
         auto now=GetTickCount64();
@@ -535,14 +666,29 @@ int wmain(int argc,wchar_t** argv){
         if(entryFixture&&(std::abs(fixtureValue-0.65f)>0.001f||sink<100))return 4;
         return 0;
     }
-    bool interactiveFixture=argc==2&&std::wstring(argv[1])==L"--interactive-self-test";
-    bool interactive=interactiveFixture||(argc==10&&std::wstring(argv[3])==L"--render-interactive");
+    bool followFixture=argc==2&&std::wstring(argv[1])==L"--follow-render-test";
+    bool interactiveFixture=followFixture||(argc==2&&std::wstring(argv[1])==L"--interactive-self-test");
+    if(argc==2&&std::wstring(argv[1])==L"--follow-self-test"){
+        if(!formationTest()||!membershipTest()||!movementTest()||!followTest()||!selectionTest())return 1;
+        std::cout<<"Follow camera geometry and smoothing OK\n";return 0;
+    }
+    bool follow=(argc==8||argc==9||argc==10)&&std::wstring(argv[3])==L"--follow";
+    FollowCamera settings{};
+    if(follow){
+        float* fields[]={&settings.distance,&settings.height,&settings.bearing,&settings.smoothing,&settings.automatic,&settings.topDown};
+        for(int i=0;i<argc-4;++i){
+            wchar_t* end=nullptr;*fields[i]=wcstof(argv[4+i],&end);
+            if(end==argv[4+i]||*end)return 2;
+        }
+        if(!settings.valid())return 2;
+    }
+    bool interactive=follow||interactiveFixture||(argc==10&&std::wstring(argv[3])==L"--render-interactive");
     bool previewFixture=interactiveFixture||(argc==2&&std::wstring(argv[1])==L"--preview-self-test");
     bool preview=interactive||previewFixture||(argc==11&&std::wstring(argv[3])==L"--render-preview");
     bool renderFixture=previewFixture||(argc==2&&std::wstring(argv[1])==L"--render-self-test");
     bool renderProbe=preview||renderFixture||(argc==4&&std::wstring(argv[3])==L"--render-probe");
     float params[7]{1000,2000,300,90,-20,10,0.5f};
-    if(preview&&!previewFixture)for(int i=0;i<(interactive?6:7);++i){
+    if(preview&&!previewFixture&&!follow)for(int i=0;i<(interactive?6:7);++i){
         wchar_t* end=nullptr;params[i]=wcstof(argv[4+i],&end);
         if(end==argv[4+i]||*end||!std::isfinite(params[i])){std::cerr<<"Invalid preview value.\n";return 2;}
     }
@@ -583,7 +729,7 @@ int wmain(int argc,wchar_t** argv){
         base=reinterpret_cast<uintptr_t>(m.modBaseAddr);
         target=base+((renderFixture?reinterpret_cast<uintptr_t>(&fixtureSetTransform):reinterpret_cast<uintptr_t>(&fixtureUpdate))-reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));
     }else{
-        if(argc!=3&&!(argc==4&&(probe||renderProbe))&&!(argc==5&&editZoom)&&!(argc==11&&preview)&&!(argc==10&&interactive)){std::cerr<<"Usage: camera_observe PID MODULE_BASE_DECIMAL\n";return 2;}
+        if(!follow&&argc!=3&&!(argc==4&&(probe||renderProbe))&&!(argc==5&&editZoom)&&!(argc==11&&preview)&&!(argc==10&&interactive)){std::cerr<<"Usage: camera_observe PID MODULE_BASE_DECIMAL\n";return 2;}
         wchar_t* end=nullptr;auto raw=wcstoul(argv[1],&end,10);if(!raw||*end)return 2;pid=raw;
         base=wcstoull(argv[2],&end,10);if(!base||*end||base>UINTPTR_MAX-0xb15418)return 2;
         target=base+(renderProbe?0x261bd0:0x2d0df0);
@@ -609,7 +755,7 @@ int wmain(int argc,wchar_t** argv){
         }
     }
     Observer observer(pid,process.h,base,target,fixture);
-    if(interactive){if(!observer.configureInteractive(desired,params)){std::cerr<<"Interactive mode requires a control pipe.\n";return 2;}}
+    if(interactive){if(!observer.configureInteractive(desired,params)){std::cerr<<"Interactive mode requires a control pipe.\n";return 2;}if((follow||followFixture)&&!observer.configureFollow(settings))return 2;}
     else if(preview)observer.configurePreview(desired,static_cast<unsigned>(params[6]*1000));
     else if(renderProbe)observer.configureRender();
     if(entryZoom){
@@ -645,21 +791,3 @@ int wmain(int argc,wchar_t** argv){
     }
     return result;
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

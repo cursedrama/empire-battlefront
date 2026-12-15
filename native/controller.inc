@@ -24,6 +24,15 @@ void emitPose(unsigned i,ULONGLONG elapsed,const TacticalPose* p){
     }
     std::cout<<std::endl;
 }
+std::string selectionPreview(HANDLE h,uintptr_t base){
+    SelectionRoot root{};
+    std::vector<SelectedObject> objects;
+    if(!readSelection(h,base,root,objects))return "unavailable";
+    if(objects.empty())return "empty";
+    SoldierTrack candidate{};
+    const auto* target=candidate.update(root,objects);
+    return target?std::to_string(target->id):"unsupported";
+}
 int controllerWatch(HANDLE h,uintptr_t base,bool stream=false){
     uintptr_t mode=0,vt=0,getter=0,cam=0;
     if(!read(h,base+0xb15418,mode)||!mode||!read(h,mode,vt)||vt!=base+0x8673a0||
@@ -36,6 +45,9 @@ int controllerWatch(HANDLE h,uintptr_t base,bool stream=false){
     const unsigned interval=stream?static_cast<unsigned>(option(L"EB_INTERVAL",50,20,250)):50;
     const auto start=GetTickCount64();
     std::cout<<"Land controller found. No calibration.\n"<<std::flush;
+    std::string lastSelection;
+    ULONGLONG nextSelection=0;
+    const bool reportSelection=stream&&option(L"EB_SELECTION",0,0,1)==1;
     unsigned accepted=0;
     for(unsigned i=0;continuous||i<count;++i){
         std::array<float,64> data{};
@@ -55,6 +67,12 @@ int controllerWatch(HANDLE h,uintptr_t base,bool stream=false){
             }
         }else if(stream)emitPose(i,GetTickCount64()-start,nullptr);
         else if(i%20==0)std::cerr<<"Controller sample rejected at "<<i<<"\n";
+        if(reportSelection&&GetTickCount64()>=nextSelection){
+            auto state=selectionPreview(h,base);
+            if(state!=lastSelection)std::cout<<"@selection "<<state<<std::endl;
+            lastSelection=state;
+            nextSelection=GetTickCount64()+150;
+        }
         if(!std::cout)return 4;
         Sleep(interval);
     }
@@ -69,6 +87,3 @@ bool poseTest(){
     if(!decodePose(f,p)||p.eye!=Vec{1914,2405,384}||p.rotation!=58.75f||p.pitchRaw!=55||p.distanceRaw!=460||p.fovRaw!=35)return false;
     f[63]=2;return !decodePose(f,p);
 }
-
-
-

@@ -1,6 +1,6 @@
 # Native camera control
 
-The user chose native engine function hooks for camera editing. Direct controller telemetry remains read-only. The camera control dispatcher and its mock fixture are implemented. There is no live hook or game mutation in this checkpoint.
+Controller telemetry is read-only. Live zoom, free camera and follow mode use the pinned native observer. Earlier experiments below explain how the current render path was chosen.
 
 ## Engine evidence
 
@@ -89,3 +89,9 @@ Start the session from Interactive free camera. The current pose is used when po
 
 The native and HTTP fixture applied a second pose after 1.8 seconds (beyond the previous fixture observation cap), then restored on STOP. The dashboard run verified 175 custom copies, zero errors and cleanup=ok. The user subsequently confirmed the interactive free-camera mode works perfectly in the original FoC game. Live interactive validation is user-confirmed; no additional per-command sample counts were supplied.
 
+
+## Follow mode and overhead view
+
+Follow uses one locally owned Stormtrooper member. The panel starts the observer with distance, height, bearing, smoothing, automatic rotation and top-down flags. The FOLLOW command changes these values without releasing the target. The panel defaults are 50, 12, 90, 80 ms, fixed rotation and third person.
+
+Movement rotation follows horizontal travel and holds at rest. Top-down overrides the render pose with the member XY, Z plus 350, bearing 90 and pitch -90. The controller graphs still show the RTS pose. See [movement](movement.md) for input preview and [selection](selection-discovery.md) for target loss behavior.

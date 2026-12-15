@@ -18,6 +18,24 @@
 <div class="buttons"><button id="applyZoom" class="primary" disabled>Apply zoom</button><button id="copyZoom">Use current target</button><button id="testZoom">Test fixture</button></div>
 <p id="controlHint">One native engine call per Apply. A brief debugger attach can cause stutter. Use only in offline land battles. After applying, return to FoC so camera updates continue. Keep the panel open until cleanup completes.</p>
 <p>Direct capture can run while native control is active.</p></article>
+<article><div class="row"><h2>Follow soldier</h2><small id="followId">WAITING FOR CAPTURE</small></div>
+<p>Select a friendly Stormtrooper squad in FoC. The camera follows one member until you deselect it or stop following.</p>
+<form id="orbit"><fieldset id="orbitFields">
+<label for="topDown">Top-down view<input id="topDown" type="checkbox"></label>
+<small>Look straight down from 350 units above the tracked soldier. Uncheck to return to third person.</small>
+<label>Distance<input id="orbitDistance" type="number" required min="5" max="250" step="any" value="50"></label>
+<label>Height<input id="orbitHeight" type="number" required min="1" max="150" step="any" value="12"></label>
+<label>Rotation<select id="orbitAuto"><option value="0">Fixed bearing</option><option value="1">Follow movement</option></select></label>
+<label>Fixed bearing (deg)<input id="orbitBearing" type="number" required min="-180" max="180" step="any" value="90"></label>
+<label>Smoothing (ms)<input id="orbitSmooth" type="number" required min="0" max="500" step="any" value="80"></label>
+</fieldset></form>
+<div class="buttons"><button id="startFollow" class="primary" disabled>Follow soldier</button><button id="stopFollow" disabled>Stop following</button></div>
+<label>Movement keys<select id="inputLayout"><option value="numpad">Numpad 8 / 4 / 5 / 6</option><option value="wasd">WASD (shared with FoC)</option></select></label>
+<p>Enable Num Lock. FoC shortcuts remain active. Use only unbound keys.</p>
+<div class="buttons"><button id="previewInput" disabled>Preview movement</button></div>
+<p id="inputState">Preview reads movement keys while FoC is focused. No orders are sent. Existing game shortcuts still work.</p>
+<p id="formation" hidden></p><p id="inputLast" hidden></p>
+<p id="facingStatus" hidden></p><p id="followHint">Follow movement turns along the path and holds the last bearing at rest. Zero smoothing applies turns immediately.</p></article>
 <article><h2>Interactive free camera</h2>
 <p>Independent rendering pose. The normal RTS controller keeps updating underneath.</p>
 <form id="freePose"><fieldset id="poseFields">
@@ -47,14 +65,3 @@
 <output id="result"></output><p>Fixed XY projection in FoC units. Recalibrate after rotation. Direct capture updates the compass from the eye/focus vector. Manual angles remain editable when stopped.</p></article>
 <article><h2>Reference</h2><p>StarWarsG.exe · x64<br>Pair gap &nbsp; 0x1E610<br>Historical page offset &nbsp; 0x730<br>Battlefront II · x86 · disconnected</p></article>
 </aside></div></main><script type="module" src="ui.mjs"></script></body></html>
-
-
-
-
-
-
-
-
-
-
-

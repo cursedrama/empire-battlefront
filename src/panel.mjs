@@ -1,3 +1,4 @@
+import {movementReport,formationSample} from './movement-report.mjs';
 import http from 'node:http';
 import {spawn} from 'node:child_process';
 import {readFileSync} from 'node:fs';
@@ -15,7 +16,7 @@ let controlState={phase:"idle",message:"No command submitted"};
 let freeSession=null;
 let autoCapture=port===48732, retryTimer, sessionReset=null, sessionStatus={};
 let autoSettings={mode:"controller",frames:600,interval:50,stability:.05,pair:.02,timeout:500};
-const files=new Map([['/','panel/index.html'],['/icon.svg','panel/icon.svg'],['/ui.mjs','panel/ui.mjs'],['/heading.mjs','src/heading.mjs'],['/style.css','panel/style.css']]);
+const files=new Map([['/','panel/index.html'],['/icon.svg','panel/icon.svg'],['/ui.mjs','panel/ui.mjs'],['/selection.mjs','panel/selection.mjs'],['/heading.mjs','src/heading.mjs'],['/style.css','panel/style.css']]);
 function send(obj){
   const data='data: '+JSON.stringify(obj)+'\n\n';
   if(obj.reset){history=[];sessionReset=data;sessionStatus={};}
@@ -23,7 +24,7 @@ function send(obj){
     history.push(data);
     if(history.length>48000)history.splice(0,history.length-48000);
   }
-  for(const key of ["status","busy","pid","prompt"])if(key in obj)sessionStatus[key]=obj[key];
+  for(const key of ["status","busy","pid","prompt","selection"])if(key in obj)sessionStatus[key]=obj[key];
   for(const res of clients){res.write(data);if(res.writableLength>16*1024*1024)res.destroy();}
 }
 function launch(cmd,args,env={}){
@@ -44,7 +45,7 @@ function scheduleAuto(delay=3000){
 }
 function finish(code){
   child=null;captureMode=null;captureRecording=false;waiting=false;
-  send({status:stopped?'Stopped':autoCapture?'Waiting for FoC':code===0?'Complete':'Failed',busy:false,autoCapture,log:'Session ended • '+(stopped?'cancelled':'exit '+code)});
+  send({selection:'offline',status:stopped?'Stopped':autoCapture?'Waiting for FoC':code===0?'Complete':'Failed',busy:false,autoCapture,log:'Session ended • '+(stopped?'cancelled':'exit '+code)});
   scheduleAuto();
 }
 function start({mode,frames,interval,stability,pair,timeout}){
@@ -52,16 +53,18 @@ function start({mode,frames,interval,stability,pair,timeout}){
     [[frames,20,12000],[interval,20,250],[stability,.001,1],[pair,.001,1],[timeout,300,5000]].some(([n,a,b])=>!Number.isFinite(n)||n<a||n>b) ||
     ![frames,interval,timeout].every(Number.isInteger))throw Error('Invalid acquisition settings');
   stopped=false;captureMode=mode;captureRecording=false;
-  send({reset:true,mode,status:'Starting',busy:true,autoCapture,log:mode.endsWith('fixture')?'Synthetic test':game,settings:{frames,interval,stability,pair,timeout}});
+  send({reset:true,mode,selection:'offline',status:'Starting',busy:true,autoCapture,log:mode.endsWith('fixture')?'Synthetic test':game,settings:{frames,interval,stability,pair,timeout}});
   function watch(pid,base){
     const bridge=new Bridge();
     bridge.attach('action',frame=>send({frame}));
     const feed=cameraFeed(bridge,timeout);
     const proc=launch('build/native/x64/camera_watch.exe',pid?(mode==='controller'?[pid,'--controller-stream',base]:[pid,'--'+mode]):[mode==='pose-fixture'?'--pose-fixture':'--gap-fixture'],
-      {EB_CONTINUOUS:pid&&["controller","stream"].includes(mode)?"1":"0",EB_FRAMES:String(frames),EB_INTERVAL:String(interval),EB_PAIR:String(pair),EB_STABILITY:String(stability)});
+      {EB_SELECTION:mode==="controller"?"1":"0",EB_CONTINUOUS:pid&&["controller","stream"].includes(mode)?"1":"0",EB_FRAMES:String(frames),EB_INTERVAL:String(interval),EB_PAIR:String(pair),EB_STABILITY:String(stability)});
     captureRecording=!!pid&&mode==='controller';
     send({status:pid?(mode==='controller'?'Recording':'Discovering'):'Testing',pid});
     createInterface({input:proc.stdout}).on('line',log=>{
+      const selected=/^@selection (empty|unavailable|unsupported|\d+)$/.exec(log);
+      if(selected&&mode==='controller'){send({selection:selected[1]});return;}
       if(/^@(camera|candidate|pose) /.test(log)){
         try{feed.push(log);send({sample:log});}catch(e){send({log:e.message});proc.kill();}
       }else{
@@ -92,11 +95,28 @@ function requestFreeStop(){
   if(freeSession.proc?.stdin.writable)freeSession.proc.stdin.end("STOP\n");
   updateControl({...controlState,message:"Stopping free camera; restoring normal render pose",stopping:true});
 }
-function validFreePose(pose){
+function validFreePose(pose,follow=false){
   return Array.isArray(pose)&&pose.length===6&&pose.every(Number.isFinite)&&
-    pose.slice(0,3).every(v=>Math.abs(v)<=100000)&&Math.abs(pose[3])<=360&&Math.abs(pose[4])<=89&&Math.abs(pose[5])<=180;
+    pose.slice(0,3).every(v=>Math.abs(v)<=100000)&&Math.abs(pose[3])<=360&&(Math.abs(pose[4])<=89||(follow&&pose[4]===-90))&&Math.abs(pose[5])<=180;
+}
+function validateOrbit(v){
+  const limits=[[5,250],[1,150],[-180,180],[0,500],[0,1],[0,1]];
+  if(!Array.isArray(v)||![4,5,6].includes(v.length)||!v.slice(4).every(Number.isInteger)||!v.every((n,i)=>Number.isFinite(n)&&n>=limits[i][0]&&n<=limits[i][1]))throw Error('Invalid follow settings');
+}
+function previewInput(enabled,layout='numpad'){
+  if(!['numpad','wasd'].includes(layout))throw Error('Unknown movement layout');
+  if(typeof enabled!=='boolean'||!freeSession?.follow||freeSession.stopping||!controlState.ready||
+     !freeSession.proc?.stdin.writable)throw Error('Start following a soldier first');
+  freeSession.proc.stdin.write('INPUT '+(enabled?(layout==='numpad'?2:1):0)+'\n');
+}
+function changeOrbit(v){
+  validateOrbit(v);
+  if(!freeSession?.follow||freeSession.stopping||!freeSession.proc?.stdin.writable)throw Error('Follow mode is inactive');
+  freeSession.proc.stdin.write('FOLLOW '+v.join(' ')+'\n');
+  updateControl({...controlState,orbit:v});
 }
 function sendFreePose(pose){
+  if(freeSession?.follow)throw Error('Stop following before editing the free camera');
   if(!freeSession||freeSession.stopping||!freeSession.proc)throw Error("Free camera is not active");
   if(!validFreePose(pose))throw Error("Invalid camera pose");
   freeSession.latest=pose;
@@ -111,19 +131,23 @@ function sendFreePose(pose){
   if(!freeSession.timer)freeSession.timer=setTimeout(flush,33);
 }
 function cameraControl(data,kind,fixture=false){
-  const interactive=kind==="free";
+  const follow=kind==='follow';
+  const movement=movementReport();
+  let pendingFormation=null;
+  const interactive=kind==="free"||follow;
+  if(follow)validateOrbit(data.orbit);
   const preview=kind==="preview"||interactive;
   const zoom=fixture?0.65:data.zoom;
   const pose=fixture?[1000,2000,300,90,-20,10]:data.pose;
   const seconds=fixture?0.5:data.seconds;
-  const details=interactive?{kind,pose}:preview?{kind,pose,seconds}:{kind,zoom};
+  const details=follow?{kind,orbit:data.orbit}:interactive?{kind,pose}:preview?{kind,pose,seconds}:{kind,zoom};
   if(controlChild)throw Error('A camera command is already running');
   if(interactive&&!fixture&&!clients.size)throw Error("Keep the dashboard connected during free camera");
   if(child&&!(captureRecording&&['controller','stream'].includes(captureMode)))throw Error('Wait for live recording or finish the current diagnostic');
   if(!fixture&&port!==48732)throw Error('Live camera control requires the desktop panel');
   if(!fixture&&!preview&&(!Number.isFinite(zoom)||zoom<0||zoom>1))throw Error('Enter a zoom target from 0 to 1');
-  if(!fixture&&preview&&(!validFreePose(pose)||(!interactive&&(!Number.isFinite(seconds)||seconds<1||seconds>15))))throw Error("Invalid XYZ, bearing, pitch, roll or preview duration");
-  if(interactive)freeSession={proc:null,latest:null,timer:null,stopping:false};
+  if(!fixture&&!follow&&preview&&(!validFreePose(pose)||(!interactive&&(!Number.isFinite(seconds)||seconds<1||seconds>15))))throw Error("Invalid XYZ, bearing, pitch, roll or preview duration");
+  if(interactive)freeSession={follow,proc:null,latest:null,timer:null,stopping:false};
   const output=[];
   const onLine=log=>{
     output.push(log);if(output.length>400)output.shift();send({log:'['+kind+'] '+log});
@@ -135,6 +159,10 @@ function cameraControl(data,kind,fixture=false){
     const ok=code===0&&confirmed&&clean;
     const useful=output.filter(l=>l.trim()&&!/^\s*(?:\+|At |CategoryInfo|FullyQualifiedErrorId)/.test(l));
     const detail=useful.slice(-4).join(' | ');
+    if(follow){
+      details.movement=movement.report;
+      onLine('Movement summary '+JSON.stringify(movement.report));
+    }
     updateControl({phase:ok?'success':'failed',...details,fixture,exitCode:code,confirmed,clean,output,
       message:ok?(fixture?'Fixture passed; no game changed':preview?'Custom pose copied and normal camera restored':'Engine accepted target; original update resumed and debugger detached'):
       'Command failed (exit '+code+'). '+(detail||'No native output')});
@@ -142,16 +170,59 @@ function cameraControl(data,kind,fixture=false){
   function observe(pid,base){
     let confirmed=false,clean=false;
     const proc=controlChild=spawn('build/native/x64/camera_observe.exe',
-      fixture?[interactive?'--interactive-self-test':preview?'--preview-self-test':'--entry-self-test']:interactive?[pid,base,'--render-interactive',...pose.map(String)]:preview?[pid,base,'--render-preview',...pose.map(String),String(seconds)]:[pid,base,'--entry-zoom',String(zoom)],
+      fixture?[interactive?'--interactive-self-test':preview?'--preview-self-test':'--entry-self-test']:follow?[pid,base,'--follow',...data.orbit.map(String)]:interactive?[pid,base,'--render-interactive',...pose.map(String)]:preview?[pid,base,'--render-preview',...pose.map(String),String(seconds)]:[pid,base,'--entry-zoom',String(zoom)],
       {cwd:root,windowsHide:true,detached:true,stdio:[interactive?'pipe':'ignore','pipe','pipe']});
     if(interactive){freeSession.proc=proc;proc.stdin.on('error',()=>{});if(freeSession.stopping)proc.stdin.end('STOP\n');}
     function line(log){
+      if(follow&&/^Input layout (numpad|wasd)$/.test(log)){
+        const inputLayout=log.split(' ')[2];
+        movement.report.layout=inputLayout;
+        updateControl({...controlState,inputLayout});
+        onLine(log);return;
+      }
+      if(follow&&/^Input preview [01]$/.test(log)){
+        if(log.endsWith('1'))movement.report.enabled=true;
+        onLine(log);
+        updateControl({...controlState,inputPreview:log.endsWith('1'),intent:null,lastMove:null});
+        return;
+      }
+      if(follow&&log.startsWith('Formation ')){
+        pendingFormation=formationSample(log,controlState.soldier)||
+          {error:log.startsWith('Formation unavailable ')?log.slice(22):'invalid'};
+        return;
+      }
+      if(follow&&log.startsWith('Intent ')){
+        const formation=pendingFormation;pendingFormation=null;
+        if(!controlState.inputPreview||controlState.stopping)return;
+        const [,id,team,active,f,r,...xyz]=log.split(' ');
+        if(id!==controlState.soldier||xyz.length!==3||!xyz.every(x=>Number.isFinite(Number(x))))return;
+        const intent={sample:movement.report.samples+1,id,team,active:active==='1',forward:+f,right:+r,xyz:xyz.map(Number)};
+        if(formation&&(formation.error||team===formation.team+'(both)')){
+          intent.formation=formation;
+          if(formation.error!==undefined&&movement.report.formationError!==formation.error)
+            onLine('Formation unavailable '+formation.error);
+          movement.report.formationError=formation.error;
+        }
+        const transition=movement.record(intent);
+        if(transition)onLine(transition);
+        const lastMove=intent.active&&(intent.forward||intent.right)?intent:controlState.lastMove;
+        updateControl({...controlState,intent,lastMove});
+        return;
+      }
+      if(follow&&log.startsWith('Facing source ')){
+        updateControl({...controlState,facingSource:log.slice(14)});
+        return;
+      }
+      if(follow&&log.startsWith('Following soldier ')){
+        updateControl({...controlState,soldier:log.split(' ').pop(),message:log});
+      }
+      if(follow&&log.startsWith('Follow target lost'))updateControl({...controlState,stopping:true,message:log});
       if(interactive&&log.startsWith('Free camera pose applied revision=')){
         const match=/revision=(\d+).* pose=(.*)$/.exec(log);
         if(match){
           const current=match[2].split(' ').map(Number);
-          if(validFreePose(current)){
-            updateControl({...controlState,phase:'running',ready:true,appliedPose:current,revision:+match[1],message:'Free camera active'});
+          if(validFreePose(current,follow)){
+            updateControl({...controlState,phase:'running',ready:true,appliedPose:current,revision:+match[1],message:controlState.stopping?controlState.message:follow?'Following soldier '+controlState.soldier:'Free camera active'});
             if(fixture&&+match[1]===1){const session=freeSession;setTimeout(()=>{if(freeSession===session&&!session.stopping)sendFreePose([1100,2100,320,110,-15,5])},1800);}
             if(fixture&&+match[1]===2)requestFreeStop();
           }
@@ -215,6 +286,9 @@ http.createServer(async(req,res)=>{
     else if(req.url==='/zoom-test')cameraControl(data,'zoom',true);
     else if(req.url==='/preview')cameraControl(data,'preview');
     else if(req.url==='/preview-test')cameraControl(data,'preview',true);
+    else if(req.url==='/follow/start')cameraControl(data,'follow');
+    else if(req.url==='/follow/input')previewInput(data.enabled,data.layout);
+    else if(req.url==='/follow/settings')changeOrbit(data.orbit);
     else if(req.url==='/free-camera/start')cameraControl(data,'free');
     else if(req.url==='/free-camera/test')cameraControl(data,'free',true);
     else if(req.url==='/free-camera/pose')sendFreePose(data.pose);
@@ -227,17 +301,3 @@ http.createServer(async(req,res)=>{
 }).listen(port,'127.0.0.1',()=>console.log('Empire Battlefront panel - native zoom v2 - http://'+host));
 process.on('SIGINT',()=>{if(controlChild){requestFreeStop();console.log('Camera command still running. Wait for cleanup before stopping this server.');return;}process.exit(0);});
 process.on('exit',()=>child?.kill());
-
-
-
-
-
-
-
-
-
-
-
-
-
-

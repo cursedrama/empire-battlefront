@@ -21,10 +21,13 @@ The current prototype runs alongside the original Forces of Corruption game. A l
 | Navigate the free camera with the numpad | Working |
 | Exit free-camera mode and restore the RTS view | Working |
 | Export camera readings and diagnostic logs | Available |
-| Track and control an individual infantry soldier | Planned |
+| Track a selected Stormtrooper | Verified in FoC |
+| Follow soldier camera | Verified in FoC with a Stormtrooper |
+| Preview movement and inspect squad formation | Verified in FoC |
+| Control a soldier directly | Planned |
 | Connect Battlefront II to a live RTS battle | Planned |
 
-The camera features have been tested in the original game. Automatic camera tracking has also been verified after a full game restart. The project is experimental and currently targets a specific 64-bit Steam build of Forces of Corruption. Other builds need separate verification.
+Zoom and free camera have been tested in the original game. Automatic camera tracking has also been verified after a full game restart. The project is experimental and currently targets a specific 64-bit Steam build of Forces of Corruption. Other builds need separate verification.
 
 ## How it works
 
@@ -78,6 +81,28 @@ Replace the example path with your own Empire at War installation directory. Kee
 
 Camera readings start automatically. You can also use `Debug-Panel.cmd` if the default installation path in `src/panel.mjs` matches your game location.
 
+### Follow a soldier
+
+1. Start the desktop panel and select a Stormtrooper squad in an offline FoC land battle.
+2. Click **Follow soldier**, then return to FoC. The panel shows the tracked member ID.
+3. Give the squad a movement order. Adding more squads keeps the original target as long as it remains selected.
+4. Click **Stop following** or deselect the target to restore the RTS view.
+
+You can adjust distance and height in FoC units, bearing in degrees (0 faces +X, 90 faces +Y), and smoothing in milliseconds while following. Zero smoothing follows immediately. The initial view looks five units above the soldier's position. **Fixed bearing** keeps the camera aligned to the map. Choose **Follow movement** under **Rotation** to turn along the path of the selected member. You can switch while following. Smoothing affects both movement and turns.
+
+After 0.75 units of horizontal travel, **movement** takes priority. When the soldier stops, **last movement** holds the previous direction. Turning in place after movement has no effect. Before the first movement, **display** and **gameplay** are readings that still need live verification. **holding** keeps the last angle if the reading drops out. **unavailable** uses your fixed bearing until a reading is available.
+ The camera has no terrain collision yet. Increase height if the view goes underground. The normal RTS controls still direct the squad.
+
+Check **Top-down view** in Follow soldier to look straight down from 350 units above the tracked member. The map stays aligned with +Y at the top. Toggle it during a recording without stopping follow. Uncheck it to resume your third-person settings.
+
+### Preview movement
+
+While following a Stormtrooper, click **Preview movement** and switch back to FoC.
+Enable Num Lock. Numpad 8, 4, 5 and 6 mean forward, left, back and right. Check your bindings first. All four WASD keys have FoC commands in the tested setup. The preview reads the chosen keys only while FoC has focus. It shows a proposed
+point 12 units from the soldier relative to the camera, plus a candidate team ID.
+The last proposal stays visible when you switch back. The preview sends no
+movement orders and leaves existing game shortcuts active. Click **Stop preview** to finish. See [movement research](docs/movement.md).
+
 ### Using the free camera
 
 Click **Start free camera** in the dashboard, then switch back to the game. Enable Num Lock to use the following controls:
@@ -105,8 +130,11 @@ You can also edit the six pose values directly in the dashboard. The free camera
 | Stage | Goal |
 | --- | --- |
 | Complete | FoC camera telemetry, native zoom control and interactive free camera |
-| Next | Identify selected infantry units and track individual soldiers |
-| Planned | Attach a third-person camera to a soldier and validate movement and terrain interaction |
+| Verified in FoC | Track one Stormtrooper through movement and multi-selection, then release on deselection |
+| Verified in FoC | Follow a selected Stormtrooper with the third-person camera |
+| Verified in FoC | Rotate the camera with the direction of travel of a tracked Stormtrooper |
+| Next | Test independent movement for one member and restore its formation slot |
+| Planned | Investigate terrain clipping |
 | Planned | Develop the native Battlefront II (2005) adapter and calibrate both coordinate systems |
 | Planned | Transfer player control of one existing soldier while the RTS battle continues |
 | Planned | Synchronize movement, animation and combat events between engines |
@@ -116,12 +144,15 @@ The first playable milestone is a single controllable infantry soldier within a 
 
 ## Further reading
 
+Start with [current progress and next experiment](PROGRESS.md) and [development instructions](AGENTS.md).
+
 For contributors interested in the technical implementation:
 
 - [Project architecture and milestones](docs/architecture.md)
 - [Native development probes and supported builds](docs/native-probe.md)
 - [Camera discovery and live telemetry research](docs/camera-discovery.md)
 - [Native camera control](docs/camera-control.md)
+- [Selected-object discovery and live test](docs/selection-discovery.md)
 - [Debug-symbol mapping](docs/debug-symbol-mapping.md)
 - [Bridge protocol](docs/protocol.md)
 - [External reverse-engineering references](docs/reverse-engineering-references.md)

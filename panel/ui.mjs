@@ -1,3 +1,4 @@
+import {selectionLabel} from './selection.mjs';
 import {planarFrame,fromHeadingLog} from './heading.mjs';
 const $=id=>document.getElementById(id), put=(id,v)=>$(id).textContent=v;
 const single=[[1502.872,2095.897,385.6],[1502.872,2095.897,385.6],[1502.872,2095.897,385.6],[1502.872,2095.897,385.6],[1502.872,2095.897,385.6],[1502.872,2095.897,385.6],[1502.872,2095.897,385.6],[1448.899,2101.512,387.383],[1395.959,2169.334,401.094],[1391.571,2127.151,469.83],[1391.571,2127.15,469.837],[1375.145,1969.229,906.308],[1375.145,1969.229,906.308],[1382.153,2036.603,906.308],[1665.63,2127.118,906.308],[1686.183,2324.716,411.566],[1685.675,2319.835,403.205],[1388.743,2171.886,444.253],[1387.468,2159.626,470.372],[1387.198,2157.029,474.266],[1370.772,1999.108,906.308],[1370.772,1999.108,906.308],[1370.772,1999.108,906.308],[1370.772,1999.108,906.308],[1370.772,1999.108,906.308],[1650.547,1717.372,461.934],[1473.467,2071.304,458.807],[1351.905,2199.451,484.009],[1602.131,2233.973,398.848],[1596.484,2179.681,467.598]];
@@ -34,8 +35,51 @@ let controlBusy=false,controlConnected=false,lastControl=null;
 const desktop=location.port==='48732';
 const freeKeys=['freeX','freeY','freeZ','freeBearing','freePitch','freeRoll'];
 let freeActive=false,freeReady=false,freeStopping=false,freeDirty=false,freeTimer,lastFreeEdit=0;
+const orbitKeys=['orbitDistance','orbitHeight','orbitBearing','orbitSmooth','orbitAuto'];
+function orbitValues(){
+ return [...orbitKeys.map(k=>k==='orbitAuto'?Number($(k).value):val(k)),Number($('topDown').checked)];
+}
+let formationTrace=[];
+let following=false,orbitTimer,selection='offline';
+function showSelection(){
+ put('followId',selectionLabel(controlConnected,selection,lastControl));
+}
+$('orbit').onsubmit=e=>e.preventDefault();
+$('orbit').oninput=()=>{
+ controlButtons();clearTimeout(orbitTimer);
+ if(following&&lastControl.ready&&$('orbit').checkValidity())
+   orbitTimer=setTimeout(()=>command('follow/settings',{orbit:orbitValues()}),75);
+};
+$('startFollow').onclick=()=>command('follow/start',{orbit:orbitValues()});
+$('stopFollow').onclick=()=>{clearTimeout(orbitTimer);command('free-camera/stop')};
+$('previewInput').onclick=()=>command('follow/input',{enabled:!lastControl?.inputPreview,layout:document.getElementById('inputLayout').value});
+function movementStatus(state){
+ const enabled=following&&state.inputPreview;
+ const m=state.intent,last=state.lastMove;
+ const f=m?.formation;
+ $('formation').hidden=!enabled||!f;
+ if(f)put('formation',f.error?'Formation unavailable / '+f.error:
+  'Team yaw '+f.teamYaw.toFixed(1)+' deg / Member yaw '+f.memberYaw.toFixed(1)+' deg / Slot error '+f.baseError.toFixed(2)+' / With jitter '+f.combinedError.toFixed(2));
+ $('inputLayout').disabled=!!enabled;
+ if(enabled&&state.inputLayout)$('inputLayout').value=state.inputLayout;
+ const layout=state.inputLayout==='numpad'?'8456':'WASD';
+ $('inputLast').hidden=!enabled||!last;
+ put('previewInput',enabled?'Stop preview':'Preview movement');
+ if(!enabled){
+   put('inputState','Preview reads movement keys while FoC is focused. No orders are sent. Existing game shortcuts still work.');
+   return;
+ }
+ const keys=v=>[v.forward>0?layout[0]:v.forward<0?layout[2]:'',v.right>0?layout[3]:v.right<0?layout[1]:''].join('')||'Idle';
+ put('inputState',m?'Preview only / '+(m.active?keys(m):'Switch to FoC')+' / Team candidate '+m.team:'Waiting for input...');
+ if(last)put('inputLast','Last proposal #'+last.id+' / '+keys(last)+' / XYZ '+last.xyz.map(x=>x.toFixed(2)).join(', '));
+}
 function controlButtons(){
+ $('previewInput').disabled=!controlConnected||!following||!lastControl?.ready||!!lastControl?.stopping;
  const blocked=controlBusy||!controlConnected||(busy&&!(meta?.status==='Recording'&&['controller','stream'].includes(meta.mode)));
+ const stopping=!!lastControl?.stopping;
+ $('orbitFields').disabled=controlBusy&&(!following||!lastControl?.ready||stopping);
+ $('startFollow').disabled=blocked||!desktop||!/^\d+$/.test(selection)||!$('orbit').checkValidity();
+ $('stopFollow').disabled=!controlConnected||!following||stopping;
  $('applyZoom').disabled=blocked||!desktop||!$('editZoom').validity.valid||!Number.isFinite(val('editZoom'));
  $('testZoom').disabled=blocked;
  $('editZoom').disabled=$('zoomSlider').disabled=controlBusy;
@@ -138,21 +182,44 @@ reference();calibration();window.onresize=()=>{draw();calibration()};
 $('seek').oninput=()=>{clearInterval(timer);preview(val('seek'))};
 $('replay').onclick=()=>{reference();let i=0;preview(i);timer=setInterval(()=>{preview(++i);if(i===29)clearInterval(timer)},350)};
 async function command(action,data={}){
- try{const r=await fetch('/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});if(!r.ok)throw Error(await r.text())}catch(e){if(action.startsWith('zoom')||action.startsWith('preview')||action.startsWith('free-camera')){put(action.startsWith('preview')||action.startsWith('free-camera')?'poseHint':'controlHint',e.message);log('[control request error] '+e.message)}else put('hint',e.message)}
+ try{const r=await fetch('/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});if(!r.ok)throw Error(await r.text())}catch(e){if(action.startsWith('follow/'))put('followHint',e.message);else if(action.startsWith('zoom')||action.startsWith('preview')||action.startsWith('free-camera')){put(action.startsWith('preview')||action.startsWith('free-camera')?'poseHint':'controlHint',e.message);log('[control request error] '+e.message)}else put('hint',e.message)}
 }
 for(const mode of ['controller','stream','heading','fixture','pose-fixture'])$(mode).onclick=()=>{if($('settings').reportValidity())command('start',{mode,...settings()})};
 $('next').onclick=()=>{$('next').hidden=true;command('next')};$('stop').onclick=()=>command('stop');
 $('save').onclick=()=>{
- const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([JSON.stringify({meta,points,logs,lastControl,totalSamples,retainedSamples:points.length,angles:[val('yaw'),val('up')]},null,2)],{type:'application/json'}));
+ const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([JSON.stringify({meta,points,logs,lastControl,formationTrace,totalSamples,retainedSamples:points.length,angles:[val('yaw'),val('up')]},null,2)],{type:'application/json'}));
  link.download='eb-'+meta.mode+'-'+Date.now()+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 };
 const events=new EventSource('/events');
-events.onopen=()=>{controlConnected=true;put('link','LOCAL / TELEMETRY');controlButtons()};
-events.onerror=()=>{controlConnected=false;controlButtons();put('link','○ RECONNECTING');active=false;displayPose(null);draw()};
+events.onopen=()=>{controlConnected=true;showSelection();put('link','LOCAL / TELEMETRY');controlButtons()};
+events.onerror=()=>{controlConnected=false;selection='offline';showSelection();controlButtons();put('link','○ RECONNECTING');active=false;displayPose(null);draw()};
 events.onmessage=({data})=>{
  const e=JSON.parse(data);
  if('autoCapture' in e){autoCapture=e.autoCapture;$('stop').disabled=!busy&&!autoCapture;}
- if(e.control){lastControl=e.control;
+ if(e.selection!==undefined){selection=e.selection;showSelection();controlButtons();}
+ if(e.control){
+  const entering=e.control.kind==='follow'&&!following;
+  lastControl=e.control;
+  following=e.control.kind==='follow'&&e.control.phase==='running';
+  if(!following||e.control.stopping)clearTimeout(orbitTimer);
+  if(entering&&following)formationTrace=[];
+  if(e.control.intent?.formation&&e.control.intent.sample!==formationTrace.at(-1)?.sample){
+    formationTrace.push(e.control.intent);
+    if(formationTrace.length>600)formationTrace.shift();
+  }
+  movementStatus(e.control);
+  const source=e.control.facingSource;
+  $('facingStatus').hidden=!following||!source||source==='fixed';
+  if(following&&source&&source!=='fixed'){
+    const degrees=e.control.appliedPose?.[3];
+    put('facingStatus','Rotation source / '+source+(Number.isFinite(degrees)?' / camera '+degrees.toFixed(1)+' deg':''));
+  }
+  if(entering&&e.control.orbit){
+    e.control.orbit.slice(0,5).forEach((v,i)=>$(orbitKeys[i]).value=v);
+    $('topDown').checked=e.control.orbit[5]===1;
+  }
+  showSelection();
+  if(e.control.kind==='follow')put('followHint',e.control.message);
   freeActive=e.control.kind==='free'&&e.control.phase==='running';
   freeReady=freeActive&&!!e.control.ready;freeStopping=freeActive&&!!e.control.stopping;
   if(freeReady&&e.control.appliedPose&&Date.now()-lastFreeEdit>300&&!freeKeys.some(k=>document.activeElement===document.getElementById(k))){
@@ -191,16 +258,3 @@ events.onmessage=({data})=>{
   draw();
  }
 };
-
-
-
-
-
-
-
-
-
-
-
-
-
