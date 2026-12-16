@@ -90,6 +90,31 @@ Start the session from Interactive free camera. The current pose is used when po
 The native and HTTP fixture applied a second pose after 1.8 seconds (beyond the previous fixture observation cap), then restored on STOP. The dashboard run verified 175 custom copies, zero errors and cleanup=ok. The user subsequently confirmed the interactive free-camera mode works perfectly in the original FoC game. Live interactive validation is user-confirmed; no additional per-command sample counts were supplied.
 
 
+## Soldier control camera
+
+F8 and panel soldier entry use a free third-person orbit around the validated
+member, aiming five units above the current position. The initial eye is
+36 units back and 15 above the member. Mouse right decreases bearing and
+mouse up raises pitch. Sensitivity is 0.12 degrees per relative count.
+Pitch is limited to -70 through +4 degrees. The horizontal movement basis
+comes from the latest camera matrix and ignores pitch. F9 preserves the
+view direction and radius and changes the pivot to the new member. The
+soldier's own movement and facing do not rotate the camera.
+
+The observer uses a message-only window for relative Windows mouse input
+while FoC is foreground. Absolute pointing devices are ignored. The
+observer does not confine or reposition the cursor, suppress FoC bindings
+or solve terrain collision. Check screen edges and RTS input conflicts
+in an offline battle. Timed trials and Follow soldier retain their previous
+camera behavior.
+
+Live orbit test, 16 December 2026. The user confirmed mouse look.
+Team 40176 switched from 40174 to 40173 and then 40172. The second
+switch preserved bearing 68.64 and pitch -14.32 degrees across the
+target change. All 10,778 camera copies verified, with restoration,
+clean detach and zero measured teammate drift. The run recorded zero
+movement writes, so it establishes orbit while stationary and switching.
+
 ## Follow mode and overhead view
 
 Follow uses one locally owned Stormtrooper member. The panel starts the observer with distance, height, bearing, smoothing, automatic rotation and top-down flags. The FOLLOW command changes these values without releasing the target. The panel defaults are 50, 12, 90, 80 ms, fixed rotation and third person.

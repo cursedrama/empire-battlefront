@@ -16,7 +16,7 @@ npm test
 - Build before testing. Some native tests skip when their executables are absent. Check the skipped count as well as the exit code.
 - The build exercises disposable native fixtures. The Node tests include the renderer, selection UI, geometry and captured formation regressions. They do not prove behavior in a live game.
 - Stop follow/free camera and allow normal restoration before closing the desktop panel or replacing a running executable. A separate clean build folder is useful if the panel is in use.
-- Run npm run demo for the mock bridge. Use npm run panel on port 48731 for replay. For live testing launch .\Debug-Panel.cmd and open http://127.0.0.1:48732. Restart the server after server changes and refresh after UI changes.
+- Run npm run demo for the mock bridge. Use npm run panel on port 48731 for replay. For live testing launch .\Debug-Panel.cmd and open the printed loopback URL. The launcher tries port 48732 first and advances when occupied. Restart the server after server changes and refresh after UI changes.
 
 ## Live checks
 

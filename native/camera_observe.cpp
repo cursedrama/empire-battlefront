@@ -35,7 +35,9 @@ using Vec=std::array<float,3>;
 void print(const Vec& v){std::cout<<"["<<v[0]<<","<<v[1]<<","<<v[2]<<"]";}
 #include "selection.inc"
 #include "follow.hpp"
+#include "soldier_mouse.hpp"
 #include "movement.hpp"
+#include "soldier_keys.hpp"
 // One local output per call. FoC recomputes the unshifted destination on release.
 struct SixUnitTrial {
     ULONGLONG baseline{},start{};
@@ -115,7 +117,25 @@ struct HoldPosition {
         return d;
     }
 };
+// FoC may stop producing movement callbacks while its window is inactive.
+// Only clear local input state. Never restore an old position on refocus.
+static void releaseSoldierInput(SixUnitTrial& pulse,PadTrial& pad,HoldPosition& hold){
+    pulse.start=pulse.baseline=0;
+    pad.armed=false;
+    hold={};
+}
+struct CycleRequest {
+    ULONGLONG requested{},settled{};
+    bool ready(ULONGLONG now,bool neutral){
+        if(!neutral){settled=0;return false;}
+        if(!settled)settled=now;
+        return now-settled>=300;
+    }
+};
 static bool trialTest(){
+    CycleRequest cycle{10};
+    if(!soldierKeyTest()||cycle.ready(20,true)||cycle.ready(310,false)||
+       cycle.ready(400,true)||!cycle.ready(700,true))return false;
     Vec slotCenter{100,200,10},forward{0,6,0};
     HoldPosition hold;
     Vec release{100,226,11},later{100,227,12};
@@ -135,6 +155,24 @@ static bool trialTest(){
     PadTrial pad;
     auto camera=makeRenderMatrix(0,0,1,90,-45,0);
     if(pad.offset(0,true,1,camera)!=Vec{}||pad.offset(1,true,0,camera)!=Vec{})return false;
+    SixUnitTrial paused{};
+    paused.start=2000;paused.baseline=1000;paused.writes=12;
+    PadTrial active{true,UINT64_MAX};
+    HoldPosition anchor{false,true,release};
+    releaseSoldierInput(paused,active,anchor);
+    if(paused.start||paused.baseline||paused.writes!=12||anchor.holding||anchor.moving||
+       active.armed||active.until!=UINT64_MAX||active.offset(45000,true,1,camera)!=Vec{}||
+       active.offset(45001,true,0,camera)!=Vec{}||active.offset(45002,true,1,camera)[1]!=6)return false;
+    PadTrial walk;
+    SoldierCamera orbit;
+    float pose[6]{};RenderMatrix turned{};
+    walk.offset(10,true,0,camera);
+    if(walk.offset(20,true,1,camera)[1]!=6)return false;
+    orbit.look(750,300);
+    if(!orbit.sample({},pose,turned)||walk.offset(30,true,1,turned)[0]!=6||
+       walk.offset(40,true,8,turned)[1]!=-6)return false;
+    auto diag=walk.offset(50,true,9,turned);
+    if(diag[0]<=0||diag[1]>=0||std::abs(std::hypot(diag[0],diag[1])-6)>.001f)return false;
     auto diagonal=pad.offset(2,true,9,camera);
     auto edge=walkingOffset({150,250,10},slotCenter,diagonal,72);
     auto turn=walkingOffset({100,250,10},slotCenter,pad.offset(3,true,8,camera),72);
@@ -186,7 +224,15 @@ class Observer {
     bool paired_=false;
     bool trial_=false;
     bool panelSoldier_=false;
+    SoldierCamera attached_{};
+    SoldierMouse mouse_{};
+    SoldierKey exitKey_,nextKey_;
+    CycleRequest cycle_{};
+    std::vector<uintptr_t> memberOrder_;
     std::string soldierStatus_;
+    ULONGLONG sessionStart_{},nextTrace_{};
+    int lastKeys_=-1;
+    bool lastRecall_=false;
     SixUnitTrial pulse_{};
     bool keypad_=false;
     bool walking_=false;
@@ -198,7 +244,7 @@ class Observer {
     PadTrial pad_{};
     unsigned samples_[2]{};
     ULONGLONG nextSample_[2]{};
-    bool selectedPair(Pair& out){
+    bool selectedPair(Pair& out,const wchar_t* choice=nullptr,uintptr_t next=0){
         SelectionRoot root{};
         std::vector<SelectedObject> objects;
         if(!readSelection(process_,base_,root,objects))return false;
@@ -219,6 +265,7 @@ class Observer {
                 uintptr_t parent{};
                 if(!selectionRead(process_,o.address,0x2b0,parent)||parent!=out.team.address)return false;
                 if(!paired_){
+                    memberOrder_.push_back(o.address);
                     if(!containsMember(process_,parent,o.address)||!controls_.emplace(o.address,o).second)return false;
                 }else{
                     auto it=controls_.find(o.address);
@@ -235,17 +282,20 @@ class Observer {
             }
             if(seen!=count||controls_.size()!=size_t(count))return false;
         }
+        const auto first=next?next:pair_.member[0].address;
+        const auto second=next?pair_.member[0].address:pair_.member[1].address;
+        if(choice&&!prioritizeSoldier(root,objects,choice))return false;
         int i=0;
         for(const auto& o:objects){
             if(o.typeName!="SQUAD_STORMTROOPER"||o.owner!=root.player)continue;
-            if(paired_&&o.address!=pair_.member[0].address&&o.address!=pair_.member[1].address)continue;
+            if(paired_&&o.address!=first&&o.address!=second)continue;
             uintptr_t parent{},manager{},data{},vt{};
             if(!selectionRead(process_,o.address,0x2b0,parent)||parent!=out.team.address||
                !selectionRead(process_,o.address,0x2b8,manager)||manager!=root.manager||
                !containsMember(process_,parent,o.address)||
                !selectionRead(process_,o.address,0xa8,data)||!selectionRead(process_,data,0,vt)||
                vt!=base_+0x8998b0)return false;
-            const int index=paired_?int(o.address==pair_.member[1].address):i;
+            const int index=paired_?int(o.address==second):i;
             out.member[index]=o;out.data[index]=data;
             if(++i==2)break;
         }
@@ -327,6 +377,27 @@ class Observer {
             same(fresh.member[0],pair_.member[0])&&same(fresh.member[1],pair_.member[1])&&
             fresh.data[0]==pair_.data[0]&&fresh.data[1]==pair_.data[1];
     }
+    bool cycleMember(){
+        const auto old=pair_.member[0].address;
+        size_t i=0;
+        while(i<memberOrder_.size()&&memberOrder_[i]!=old)++i;
+        if(i==memberOrder_.size()||memberOrder_.size()<2)return false;
+        const auto next=memberOrder_[(i+1)%memberOrder_.size()];
+        Pair candidate{};
+        if(!selectedPair(candidate,nullptr,next)||pulse_.stopped||
+           candidate.manager!=pair_.manager||candidate.team.address!=pair_.team.address||
+           candidate.team.id!=pair_.team.id||candidate.team.owner!=pair_.team.owner||
+           candidate.member[1].address!=old||candidate.member[1].id!=pair_.member[0].id||
+           candidate.data[1]!=pair_.data[0]||candidate.member[0].address!=next)return false;
+        // The outgoing member becomes a stationary control at its settled position.
+        controls_.at(old).position=candidate.member[1].position;
+        pair_=candidate;
+        releaseSoldierInput(pulse_,pad_,hold_);
+        cycle_={};
+        soldierStatus_.clear();
+        std::cout<<"Soldier switched "<<pair_.member[0].id<<"\n"<<std::flush;
+        return true;
+    }
     void samplePositions(){
         const auto now=GetTickCount64();
         if(now<nextPosition_)return;
@@ -385,9 +456,8 @@ class Observer {
             const bool cameraReady=!secondSite_||(lastFollowCopy_&&now-lastFollowCopy_<500&&
                 !previewAbort_&&!previewRestored_&&!errors_&&!skipped_&&now<previewUntil_);
             if(panelSoldier_&&foreground!=pid_){
-                pulse_.start=pulse_.baseline=0;
-                pad_.armed=false;
-                hold_={};
+                releaseSoldierInput(pulse_,pad_,hold_);
+                cycle_={};
             }
             const bool ready=cameraReady&&!interrupted&&!interactiveStopping_&&foreground==pid_&&speed==0&&teamState==22&&
                 (state==0||(pulse_.start&&(state==41||state==42)));
@@ -402,7 +472,18 @@ class Observer {
                     (GetKeyState(VK_NUMLOCK)&1)&&selectionRead(process_,base_,0xb15418,mode)&&
                     selectionRead(process_,mode,0x330,controller)&&selectionRead(process_,controller,0xc8,camera);
                 const int keys=padKeys();
-                const auto delta=pad_.offset(now,enabled,keys,secondSite_?previewMatrix_:camera);
+                if(cycle_.requested){
+                    if(now-cycle_.requested>10000||pulse_.stopped){
+                        std::cerr<<"Soldier switch cancelled. Restoring camera.\n";
+                        stopInteractive();return;
+                    }
+                    if(cycle_.ready(now,ready&&pulse_.start&&!keys&&state==0&&
+                        std::hypot(pos[0]-result[0],pos[1]-result[1])<=3.9f)){
+                        if(!cycleMember()){std::cerr<<"Switch validation lost.\n";stopInteractive();}
+                        return;
+                    }
+                }
+                const auto delta=pad_.offset(now,enabled&&!cycle_.requested,keys,secondSite_?previewMatrix_:camera);
                 dx=delta[0]*(secondSite_?2.f:1.f);dy=delta[1]*(secondSite_?2.f:1.f);
                 if(walking_){
                     auto offset=walkingOffset(pos,result,delta,walkLimit_);
@@ -413,10 +494,23 @@ class Observer {
                         if(!panelSoldier_)std::cout<<"hold="<<hold_.holding<<" recall="<<recall<<" ";
                         else {
                             std::string status=pulse_.stopped?"Squad changed. Restoring camera":
+                                cycle_.requested?"Returning before switch. Release movement keys":
                                 foreground!=pid_?"Switch to FoC":!(GetKeyState(VK_NUMLOCK)&1)?"Enable Num Lock":
                                 !ready||!pulse_.start?"Waiting for stationary squad":recall?"Returning to formation":
                                 !pad_.armed?"Release movement keys":hold_.holding?"Holding position":
                                 hold_.moving?"Walking":state==0?"Ready":"Returning to formation";
+                            if(!sessionStart_)sessionStart_=now;
+                            if(now>=nextTrace_||status!=soldierStatus_||keys!=lastKeys_||recall!=lastRecall_){
+                                nextTrace_=now+500;
+                                lastKeys_=keys;lastRecall_=recall;
+                                std::cout<<"Sample ms="<<now-sessionStart_<<" id="<<fresh.member[0].id
+                                    <<" keys="<<keys<<" recall="<<recall<<" armed="<<pad_.armed
+                                    <<" focus="<<(foreground==pid_)<<" hold="<<hold_.holding
+                                    <<" state="<<state<<" xy="<<pos[0]<<","<<pos[1]
+                                    <<" error="<<std::hypot(pos[0]-result[0],pos[1]-result[1])
+                                    <<" bearing="<<interactivePose_[3]<<" pitch="<<interactivePose_[4]
+                                    <<" peakDrift="<<controlPeak_<<"\n"<<std::flush;
+                            }
                             if(status!=soldierStatus_){
                                 soldierStatus_=status;
                                 std::cout<<"Soldier status "<<status<<"\n"<<std::flush;
@@ -642,7 +736,19 @@ class Observer {
         if(panelSoldier_&&!fixture_){
             DWORD focus{};
             GetWindowThreadProcessId(GetForegroundWindow(),&focus);
-            if(focus==pid_&&(GetAsyncKeyState(VK_F8)&0x8000)){stopInteractive();return;}
+            const bool exit=exitKey_.press(focus==pid_,(GetAsyncKeyState(VK_F8)&0x8000)!=0);
+            const bool next=nextKey_.press(focus==pid_,(GetAsyncKeyState(VK_F9)&0x8000)!=0);
+            if(!mouse_.poll(focus==pid_,attached_)){
+                std::cerr<<"Mouse input unavailable. Restoring camera.\n";
+                stopInteractive();return;
+            }
+            if(focus!=pid_){
+                cycle_={};
+                if(hold_.holding||hold_.moving)
+                    std::cout<<"Focus lost during input poll. Releasing movement.\n"<<std::flush;
+                releaseSoldierInput(pulse_,pad_,hold_);
+            }else if(exit){stopInteractive();return;}
+            else if(next&&pulse_.start&&!pulse_.stopped&&!cycle_.requested)cycle_.requested=now;
         }
         if(following_){
             if(now-orbit_.tick>=16&&!followSample(now)){
@@ -726,7 +832,13 @@ class Observer {
         if(renderPreview_&&!previewAbort_&&!interrupted&&!interactiveStopping_&&renderMatches_>=5){
             if(secondSite_&&!fixture_){
                 Pair current{};
-                if(!refreshPair(current)||!orbit_.sample(current.member[0].position,GetTickCount64(),interactivePose_,previewMatrix_)){
+                bool valid=refreshPair(current);
+                if(valid&&panelSoldier_){
+                    valid=attached_.sample(current.member[0].position,interactivePose_,previewMatrix_);
+                }else if(valid){
+                    valid=orbit_.sample(current.member[0].position,GetTickCount64(),interactivePose_,previewMatrix_);
+                }
+                if(!valid){
                     std::cerr<<"Follow validation lost. Releasing camera.\n";
                     previewAbort_=true;interrupted=1;
                 }
@@ -958,6 +1070,9 @@ public:
         pid_(pid),process_(p),base_(base),target_(target),fixture_(fixture){}
     void configureFormationProbe(){formationProbe_=true;}
     bool startSoldierSession(){
+        if(!fixture_&&!mouse_.open()){
+            std::cerr<<"Cannot initialize mouse look.\n";return false;
+        }
         panelSoldier_=true;
         float pose[6]{};
         return configureInteractive(previewMatrix_,pose);
@@ -980,7 +1095,9 @@ public:
         return true;
     }
     bool bindPair(const wchar_t* expected=nullptr){
-        if(!selectedPair(pair_)){std::cerr<<"Select one friendly squad with two valid members.\n";return false;}
+        const bool explicitChoice=expected&&std::wcsncmp(expected,L"pick=",5)==0;
+        if(explicitChoice)expected+=5;
+        if(!selectedPair(pair_,explicitChoice?expected:nullptr)){std::cerr<<"Select one friendly squad with two valid members.\n";return false;}
         if(expected&&std::to_wstring(pair_.member[0].id)!=expected){
             std::cerr<<"Selected soldier changed before entry.\n";return false;
         }
@@ -1240,7 +1357,7 @@ int wmain(int argc,wchar_t** argv){
     const bool soldierFixture=argc==2&&std::wstring(argv[1])==L"--soldier-self-test";
     bool interactiveFixture=soldierFixture||followFixture||(argc==2&&std::wstring(argv[1])==L"--interactive-self-test");
     if(argc==2&&std::wstring(argv[1])==L"--follow-self-test"){
-        if(!formationTest()||!membershipTest()||!movementTest()||!followTest()||!selectionTest())return 1;
+        if(!trialTest()||!formationTest()||!membershipTest()||!movementTest()||!followTest()||!selectionTest())return 1;
         std::cout<<"Follow camera geometry and smoothing OK\n";return 0;
     }
     bool follow=(argc==8||argc==9||argc==10)&&std::wstring(argv[3])==L"--follow";

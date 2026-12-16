@@ -6,7 +6,7 @@ The goal is to fight a real-time strategy battle in Empire at War, select an inf
 
 Inspired by [Minecraft Ring](https://github.com/siddoff/Minecraft-Ring), Empire Battlefront aims to connect the two original Windows game engines through a compatibility layer.
 
-> **Development status:** A working free-camera system for Forces of Corruption is available today. The playable crossover and Battlefront II connection are still in development.
+> **16 December 2026** · [Third-person soldier control](#control-a-soldier) works in offline Forces of Corruption land battles. The next milestone is [read-only Battlefront II discovery](PROGRESS.md#where-to-resume). The two games are not connected yet.
 
 ## What works today
 
@@ -24,7 +24,9 @@ The current prototype runs alongside the original Forces of Corruption game. A l
 | Track a selected Stormtrooper | Verified in FoC |
 | Follow soldier camera | Verified in FoC with a Stormtrooper |
 | Preview movement and inspect squad formation | Verified in FoC |
-| Walk, hold position and recall one soldier in FoC | Verified in timed trials |
+| Walk, hold and recall within 72 units of the formation slot | Verified in untimed desktop control |
+| Choose a member by ID, toggle control with F8 and cycle with F9 | Verified in FoC |
+| Orbit with the mouse and steer relative to the view | Verified in FoC |
 | Connect Battlefront II to a live RTS battle | Planned |
 
 Zoom and free camera have been tested in the original game. Automatic camera tracking has also been verified after a full game restart. The project is experimental and currently targets a specific 64-bit Steam build of Forces of Corruption. Other builds need separate verification.
@@ -37,6 +39,8 @@ Zoom and free camera have been tested in the original game. Automatic camera tra
 2. A native Windows tool reads the game's camera controller, including its position and orientation. The dashboard receives these readings continuously.
 3. When you start free-camera mode, the native tool intercepts the game's rendering-camera update. It supplies a custom camera position and orientation to the engine's existing camera function.
 4. FoC continues to update the RTS simulation. When you exit free-camera mode, the original camera transform is restored.
+
+Soldier control follows a validated member of one stationary friendly squad. It temporarily adjusts that member's desired destination. FoC still handles locomotion, combat and simulation. The separate movement preview remains read-only. See [live results and limitations](docs/movement.md).
 
 Camera control currently uses temporary debugger interception. This can introduce some stuttering. A permanent native adapter is planned to improve responsiveness and reduce overhead.
 
@@ -79,14 +83,15 @@ node .\src\panel.mjs "C:\Program Files (x86)\Steam\steamapps\common\Star Wars Em
 
 Replace the example path with your own Empire at War installation directory. Keep the terminal open and visit [http://127.0.0.1:48732](http://127.0.0.1:48732) in your browser.
 
-Camera readings start automatically. You can also use `Debug-Panel.cmd` if the default installation path in `src/panel.mjs` matches your game location.
+The desktop server starts at port 48732 and tries successive ports if occupied. Open the URL printed in the terminal. Camera readings start automatically. You can also use `Debug-Panel.cmd` if the default installation path in `src/panel.mjs` matches your game location.
 
 ### Control a soldier
 
 1. In an offline land skirmish, select one stationary, full friendly Stormtrooper squad.
-2. Click **Enter soldier control** in the desktop panel. Switch back to FoC with Num Lock on and leave the keys released for two seconds.
-3. Walk with numpad **8/4/5/6**. Combine directions to move diagonally. Release to hold position within 72 units of the formation slot. Press **0** on the numpad to return to formation.
-4. Press **F8** or click **Exit soldier control** to restore the RTS camera. Switching away from FoC releases the hold.
+2. Keep the desktop dashboard open. Leave **Member for control** on **First eligible** or choose a listed ID. With FoC focused, tap **F8** to enter. Alternatively click **Enter soldier control** in the panel and return to FoC. Turn Num Lock on and leave keys released for two seconds.
+3. Move the mouse to orbit the soldier. Walk with numpad **8/4/5/6** relative to the current view. Hold **8** and turn the camera to steer. Combine directions to move diagonally. Release to hold position within 72 units of the formation slot. Press **0** on the numpad to return to formation.
+4. Tap **F9** to recall the current soldier and follow the next member. Release movement keys, wait for the switch and let the new soldier arm before walking. The last member wraps to the first.
+5. Press **F8** or click **Exit soldier control** to restore the RTS camera. Switching away from FoC releases the hold.
 
 This experimental panel mode has no input timer. See [movement research](docs/movement.md) for validation status.
 

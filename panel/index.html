@@ -20,9 +20,10 @@
 <p>Direct capture can run while native control is active.</p></article>
 <article><div class="row"><h2>Soldier control</h2><small id="followId">WAITING FOR CAPTURE</small></div>
 <p>Select one stationary friendly Stormtrooper squad in an offline land battle. Enter control, then switch back to FoC with Num Lock on.</p>
+<label>Member for control <select id="memberChoice" disabled><option value="">First eligible</option></select></label>
 <div class="buttons"><button id="enterSoldier" class="primary" disabled>Enter soldier control</button><button id="exitSoldier" disabled>Exit soldier control</button></div>
 <output id="soldierStatus" aria-live="polite">Waiting for a squad</output>
-<p><b>8 / 4 / 5 / 6</b> Move up, left, down, right on the numpad. Release to hold within 72 units. <b>Numpad 0</b> returns to formation. <b>F8</b> exits. Switching away releases the hold.</p>
+<p><b>Mouse</b> Look around the controlled soldier. <b>Numpad 8 / 4 / 5 / 6</b> Move forward, left, back or right relative to the view. Release to hold within 72 units. <b>Numpad 0</b> returns to formation. <b>F8</b> enters or exits with FoC focused. <b>F9</b> recalls and switches to the next member. Release movement keys to complete the switch. Switching away releases the hold.</p>
 </article>
 <article><h2>Follow soldier</h2>
 <p>Select a friendly Stormtrooper squad in FoC. The camera follows one member until you deselect it or stop following.</p>

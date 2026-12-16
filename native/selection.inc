@@ -100,6 +100,39 @@ bool readSelection(HANDLE h,uintptr_t base,SelectionRoot& root,std::vector<Selec
     objects=std::move(result);
     return true;
 }
+// Retail team accessors 0x4052d0 and 0x405300 use TeamData +0x10/+0x18.
+inline int rosterIndex(HANDLE process,uintptr_t team,uintptr_t member){
+    uintptr_t data{},array{},check{};
+    int count{},endCount{};
+    if(!selectionRead(process,team,0x110,data)||!selectionRead(process,data,0x10,array)||
+       !selectionRead(process,data,0x18,count)||count<1||count>256)return -1;
+    for(int i=0;i<count;++i){
+        const auto offset=sizeof(uintptr_t)*static_cast<uintptr_t>(i);
+        uintptr_t item{};
+        if(!selectionRead(process,array,offset,item))return -1;
+        if(item==member)return selectionRead(process,team,0x110,check)&&check==data&&
+            selectionRead(process,data,0x10,check)&&check==array&&
+            selectionRead(process,data,0x18,endCount)&&endCount==count&&
+            selectionRead(process,array,offset,check)&&check==member ? i : -1;
+    }
+    return -1;
+}
+inline bool containsMember(HANDLE process,uintptr_t team,uintptr_t member){
+    return rosterIndex(process,team,member)>=0;
+}
+bool eligibleSoldier(const SelectionRoot& root,const SelectedObject& o){
+    return o.owner==root.player&&o.typeName=="SQUAD_STORMTROOPER";
+}
+// Only reorder the initial local snapshot. Paired refreshes use locked addresses.
+bool prioritizeSoldier(const SelectionRoot& root,std::vector<SelectedObject>& objects,const std::wstring& id){
+    for(auto& o:objects){
+        if(eligibleSoldier(root,o)&&std::to_wstring(o.id)==id){
+            if(&o!=&objects.front())std::swap(objects.front(),o);
+            return true;
+        }
+    }
+    return false;
+}
 struct SoldierTrack {
     uintptr_t address{}, manager{};
     uint32_t id{};
@@ -108,7 +141,7 @@ struct SoldierTrack {
         // Only a confirmed empty selection rearms acquisition.
         if(objects.empty()){ *this=SoldierTrack{}; return nullptr; }
         for(const auto& o:objects){
-            if(o.owner!=root.player||o.typeName!="SQUAD_STORMTROOPER")continue;
+            if(!eligibleSoldier(root,o))continue;
             if(!address){
                 address=o.address; manager=root.manager; id=o.id; player=root.player;
             }
@@ -122,6 +155,7 @@ bool soldierTest(){
     SoldierTrack track{};
     std::vector<SelectedObject> v{{1,40195,0,{},"STORMTROOPER_TEAM"},{2,40185,1,{},"SQUAD_STORMTROOPER"}};
     if(track.update(r,v))return false;
+    if(prioritizeSoldier(r,v,L"40185")||prioritizeSoldier(r,v,L"40195"))return false;
     v[1].owner=0;
     if(track.update(r,v)!=&v[1])return false;
     v.insert(v.begin(),SelectedObject{3,40165,0,{},"SQUAD_STORMTROOPER"});
@@ -147,6 +181,8 @@ bool soldierTest(){
     if(replay.update(r,squad)!=&squad[10])return false;
     squad[10].position={1168.41f,2516.92f,160.599f};
     if(replay.update(r,squad)!=&squad[10]||replay.update(r,{})||replay.address)return false;
+    if(prioritizeSoldier(r,squad,L"99999")||!prioritizeSoldier(r,squad,L"40165")||
+       squad.front().id!=40165||squad[10].id!=40174)return false;
     std::cout<<"Soldier tracking fixture: ownership, reorder, lost target and reacquisition: OK\n";
     return true;
 }
@@ -166,8 +202,23 @@ int selectionWatch(HANDLE h,uintptr_t base){
                 print(target->position);std::cout<<"\n";
             }else if(track.address)std::cout<<"  trackedSoldier=lost clear selection to rearm\n";
             else std::cout<<"  trackedSoldier=none\n";
+            size_t listIndex=0;
             for(const auto& o:objects){
-                std::cout<<"  id="<<o.id<<" ownerRaw="<<o.owner<<" typeCandidate="<<(o.typeName.empty()?"unknown":o.typeName)<<" position=";
+                std::cout<<"  listIndex="<<listIndex++;
+                if(o.owner==root.player&&o.typeName=="SQUAD_STORMTROOPER"){
+                    uintptr_t parent{};
+                    int index=-1;
+                    if(selectionRead(h,o.address,0x2b0,parent)){
+                        for(const auto& team:objects){
+                            if(team.address!=parent||team.owner!=root.player||team.typeName!="STORMTROOPER_TEAM")continue;
+                            index=rosterIndex(h,parent,o.address);
+                            if(index>=0)std::cout<<" team="<<team.id<<" rosterIndex="<<index;
+                            break;
+                        }
+                    }
+                    if(index<0)std::cout<<" rosterIndex=unavailable";
+                }
+                std::cout<<" id="<<o.id<<" ownerRaw="<<o.owner<<" typeCandidate="<<(o.typeName.empty()?"unknown":o.typeName)<<" position=";
                 print(o.position);std::cout<<"\n";
             }
         }else std::cout<<"sample="<<i<<" selection unavailable or changed during read\n";

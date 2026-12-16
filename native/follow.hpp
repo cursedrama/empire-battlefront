@@ -65,7 +65,41 @@ struct FollowCamera {
         return renderMatrixValid(matrix)&&std::abs(renderDeterminant(matrix)-1)<0.01;
     }
 };
+// Orbit around the controlled member, independent of unit yaw and travel.
+struct SoldierCamera {
+    float bearing=90, pitch=-15.524111f; // Original 36 back, 15 high, aim at +5.
+    void look(float dx,float dy){
+        bearing=std::remainder(bearing-dx*.12f,360.f);
+        pitch=(std::max)(-70.f,(std::min)(4.f,pitch-dy*.12f));
+    }
+    bool sample(Vec position,float* pose,RenderMatrix& matrix)const{
+        for(float v:position)if(!std::isfinite(v)||std::abs(v)>100000)return false;
+        constexpr float rad=0.01745329252f;
+        const float radius=std::hypot(36.f,10.f);
+        const float back=radius*std::cos(pitch*rad);
+        pose[0]=position[0]-back*std::cos(bearing*rad);
+        pose[1]=position[1]-back*std::sin(bearing*rad);
+        pose[2]=position[2]+5-radius*std::sin(pitch*rad);
+        pose[3]=bearing;pose[4]=pitch;pose[5]=0;
+        matrix=makeRenderMatrix(pose[0],pose[1],pose[2],bearing,pitch,0);
+        return renderMatrixValid(matrix)&&std::abs(renderDeterminant(matrix)-1)<.01f;
+    }
+};
+inline bool soldierCameraTest(){
+    SoldierCamera attached;
+    float pose[6]{};RenderMatrix m{};
+    if(!attached.sample({100,200,10},pose,m)||std::abs(pose[0]-100)>.001f||
+       std::abs(pose[1]-164)>.001f||std::abs(pose[2]-25)>.001f)return false;
+    attached.look(750,0);
+    if(!attached.sample({130,250,20},pose,m)||std::abs(pose[0]-94)>.001f||
+       std::abs(pose[1]-250)>.001f||pose[3]!=0)return false;
+    attached.look(0,-2000);
+    if(!attached.sample({10,20,5},pose,m)||pose[3]!=0||pose[4]!=4||pose[2]<5)return false;
+    attached.look(-2250,2000);
+    return attached.sample({0,0,0},pose,m)&&pose[3]==-90&&pose[4]==-70;
+}
 inline bool followTest(){
+    if(!soldierCameraTest())return false;
     FollowCamera f;float p[6]{};RenderMatrix m{};
     if(!f.sample({100,200,10},100,p,m)||std::abs(p[0]-100)>.001||p[1]!=170||p[2]!=22||p[4]>=0)return false;
     if(!f.sample({110,200,10},180,p,m)||std::abs(p[0]-106.3212f)>.001)return false;

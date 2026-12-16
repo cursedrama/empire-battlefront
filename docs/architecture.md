@@ -1,6 +1,6 @@
 # Architecture decision record - 001
 
-See [current progress](../PROGRESS.md) for the latest live results. FoC camera control and selection tracking are live. Input preview produces diagnostic proposals only. The Battlefront guest and possession handoff remain planned.
+See [current progress](../PROGRESS.md) for the latest live results. FoC supports live third-person control of one selected soldier within a bounded formation offset. The separate input preview produces diagnostic proposals only. The Battlefront guest and possession handoff remain planned.
 
 ## Native target
 
@@ -31,7 +31,7 @@ Rendering: Minecraft Ring demonstrates runtime collision proxies and depth compo
 
 0. The mock coordinator tests role registration, lease ownership, sequence checks and disconnect release.
 1. The x86/x64 probes pass fixture tests. The pinned FoC build supports direct controller capture, native camera control and single-member tracking. See [native probes](native-probe.md) and [selection](selection-discovery.md).
-2. The panel records selection, pose and formation data. Next, validate independent movement and restoration for one member. See [movement](movement.md). Live guest telemetry and host-to-guest synchronization remain open.
+2. The panel records selection, pose and formation data. Live checks verified independent movement, camera-relative steering, member switching and RTS camera restoration. See [movement](movement.md). Live guest telemetry and host-to-guest synchronization remain open.
 3. Handoff: host grants one existing player-owned soldier, disables its AI, validates movement proposals and resumes AI on disconnect. Use a small original test scenario.
 4. Collision: host query service and guest collision proxy approximation; verify floor, wall, slope and scale. Maintain one canonical transform.
 5. Rendering: synchronize cameras; demonstrate separate layers, then correct depth ordering. Profile CPU/GPU and latency.
@@ -45,7 +45,7 @@ Rendering: Minecraft Ring demonstrates runtime collision proxies and depth compo
 
 ## Open design decisions
 
-- Offline test scenario and precise selection/return controls.
+- Guest test scenario and cross-engine handoff controls. The FoC prototype uses F8 to enter or exit and F9 to switch members.
 - Native SDK/toolchain and supported build hashes.
 - Whether to render the guest's character layer or represent the controlled unit entirely through the host.
 - How to expose collision and camera data in each original engine.

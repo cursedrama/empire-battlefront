@@ -13,6 +13,108 @@ the squad settle before walking again. F8, Exit, or a disconnected control
 pipe ends the session. The native fixture verified camera restoration on
 STOP and pipe closure. Extended play in FoC remains unverified.
 
+### Camera-relative steering
+
+During desktop control, hold numpad 8 and rotate the mouse to steer.
+The active render matrix supplies horizontal forward and right at every
+movement callback. Pitch does not change walking distance. The sampled
+log includes bearing and pitch in degrees. The native fixture checks a
+90-degree turn while holding forward, right movement and diagonal length.
+See [mouse orbit](camera-control.md#soldier-control-camera).
+
+Live steering on 16 December 2026. While holding numpad 8, member
+40174 moved from (1212.00, 3101.49) at 13.328 s to (1217.85, 3082.48)
+at 13.844 s. Measured travel bearing was -72.9 degrees versus sampled
+camera bearings -72.48 and -73.08. The same session switched to 40173.
+All eight other members had zero measured peak drift. All 6,885 custom
+copies verified and the RTS camera resumed. The final sample was a hold
+31.91 units out, so this run did not verify final formation return.
+
+### Desktop hotkeys
+
+Keep one updated desktop dashboard open and FoC in the foreground. The
+controller watcher samples F8 with camera capture, refreshes selection on
+press and emits a transient event. Only the first connected dashboard
+receives entry. It uses the current dropdown choice with the existing
+start request. No key events are stored for replay. The observer checks
+F8 independently for emergency exit. Release each key before pressing
+again. Keys are observed, not suppressed. Native FoC bindings may also run.
+
+F9 requests one switch while armed. The observer stops supplying movement,
+waits for released movement keys and 300 ms in state 0 within 3.9 units
+of the original destination, then checks the same team, manager, roster,
+outgoing identity and next locomotor. The outgoing member becomes the
+stationary reference at its settled position. Input rearms through the
+usual one-second baseline. Focus loss cancels a pending switch. A ten-second
+timeout checked at movement callbacks ends control. F8 remains available.
+The original capture order wraps. No team orders are issued.
+
+The 16 December hotkey trial on team 40176 began with 40174. The first
+hold was 9.29 units out. The observer switched to 40173, 40172, 40171,
+40170 and 40169 in one session. The last soldier recalled from 33.86
+units to 0.0077. Peak measured XY drift across the eight non-controlled
+members was zero. All 10,409 custom copies verified, with restoration,
+zero errors and clean detach. This run did not exercise wraparound.
+
+After the run, a per-process named event was added so only one updated
+desktop watcher can offer F8 entry. Other watchers retry once per second.
+The native self-test checks exclusive acquisition and transfer after close.
+Look for F8 entry active in the panel log.
+
+### Untimed session report
+
+After exiting, export panel JSON. Run node tools/soldier-report.mjs PATH
+with the export path. Each retained native launch starts a separate table.
+The observer logs the first sampled movement callback at zero milliseconds,
+then samples at roughly 500 ms and on key, recall or status changes. XY
+and error are actual position and horizontal distance to the unmodified
+formation destination before the override. Peak drift covers the other
+validated squad members since binding. The panel retains 2,000 log lines.
+Export promptly. A missing launch or interval limits what can be concluded.
+
+Walk diagonally, hold at least five seconds, then resume in a different
+direction after 30 seconds. Keep the second leg going for several samples.
+For each input phase, travelAfter30 is the greatest XY displacement from
+its first sample strictly past 30 seconds. A gap above one second breaks
+the phase. Compare xy in the raw samples across release and resume.
+Check maxTravel during hold, then recall and watch endError settle. Walk
+and hold again, switch away, return with keys up and check for an unfocused
+sample with hold cleared. Rendering may pause while unfocused. Missing
+samples cannot establish that the hold cleared. Check F8, re-enter, exit
+via panel and inspect each restoration summary and the visible RTS view.
+The report is descriptive and cannot attribute motion to input by itself.
+
+### Alderaan desktop trial
+
+16 December 2026, pinned retail build, team 40175, member 40165. The
+first diagonal (keys 9) reached 71.97 units. Sampled hold from 18.469 to
+37.250 seconds had zero measured drift. Opposite input (keys 6) started
+at 37.312 seconds at the same reported XY (1158.87, 2591.32) and crossed
+143.75 units to the other side of the radius. The second hold lasted at
+least 8.125 seconds. Recall at 50.687 seconds returned to 0.13 units.
+Eight teammates had zero measured peak XY drift. The observer recorded
+19,105 verified custom copies, restoration and clean detach. The user
+confirmed movement and the visible RTS camera return. A 9.2-second gap
+after recall means this run cannot verify focus loss during a hold.
+
+After a map restart, a fresh session bound 40165 again. The sampled hold
+at 69.51 units ended with focus=0, armed=0 and hold=0 at 12.765 seconds.
+After a gap of about 20 seconds the soldier returned to 0.088 units with
+movement still disarmed. The user confirmed automatic return. Later input
+moved the soldier again. All eight teammates stayed still. All 5,829
+custom copies verified and the RTS camera was restored. This demonstrates
+release when a movement callback observes focus loss. Switching away
+during a complete pause in callbacks remains a separate case. In fact,
+the same session showed hold=1 on both sides of a later 19.609-second
+gap. There is no foreground sample inside that interval.
+
+After these runs, the independent input poll also clears the local
+baseline, arming and hold on focus loss. This can run between movement
+callbacks. The native fixture checks that held keys cannot resume control
+until released. This addition has not yet been verified live. Repeat the
+Alt-Tab experiment while holding and check the log for the focus poll
+message, or a focus=0 callback, then verify neutral recovery on return.
+
 ## Hold and recall
 
 With the third-person setup below use -TrialHold alone as the trial switch.

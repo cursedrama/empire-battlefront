@@ -32,7 +32,7 @@ for(const key of ['yaw','up','dx','dy'])$(key).oninput=()=>{put('origin','MANUAL
 $('reset').onclick=()=>{$('settings').reset();for(const k of ['yaw','up','dx','dy'])$(k).value=$(k).defaultValue;put('origin','REFERENCE');estimate();calibration()};
 let points,logs,meta,addresses,stages,valid,streak,longest,timer,active,busy=false,pose,totalSamples=0,autoCapture=false;
 let controlBusy=false,controlConnected=false,lastControl=null;
-const desktop=location.port==='48732';
+const desktop=document.documentElement.dataset.desktop==='true';
 const freeKeys=['freeX','freeY','freeZ','freeBearing','freePitch','freeRoll'];
 let freeActive=false,freeReady=false,freeStopping=false,freeDirty=false,freeTimer,lastFreeEdit=0;
 const orbitKeys=['orbitDistance','orbitHeight','orbitBearing','orbitSmooth','orbitAuto'];
@@ -42,7 +42,7 @@ function orbitValues(){
 let formationTrace=[];
 let following=false,orbitTimer,selection='offline';
 function showSelection(){
- put('followId',selectionLabel(controlConnected,selection,lastControl));
+ put('followId',selectionLabel(controlConnected,members.includes(memberChoice.value)?memberChoice.value:selection,lastControl));
 }
 $('orbit').onsubmit=e=>e.preventDefault();
 $('orbit').oninput=()=>{
@@ -51,7 +51,17 @@ $('orbit').oninput=()=>{
    orbitTimer=setTimeout(()=>command('follow/settings',{orbit:orbitValues()}),75);
 };
 $('startFollow').onclick=()=>command('follow/start',{orbit:orbitValues()});
-$('enterSoldier').onclick=()=>command('soldier/start',{id:selection});
+const memberChoice=$('memberChoice');
+let members=[];
+function updateMembers(ids){
+ const choice=selection==='empty'||selection==='offline'?'':memberChoice.value;
+ members=ids;
+ memberChoice.replaceChildren(new Option('First eligible',''),...ids.map(id=>new Option('#'+id,id)));
+ if(choice&&!ids.includes(choice))memberChoice.add(new Option('#'+choice+' (absent)',choice));
+ memberChoice.value=choice;
+}
+memberChoice.onchange=()=>{showSelection();controlButtons()};
+$('enterSoldier').onclick=()=>command('soldier/start',{id:memberChoice.value||selection,pick:!!memberChoice.value});
 $('exitSoldier').onclick=()=>command('soldier/stop');
 $('stopFollow').onclick=()=>{clearTimeout(orbitTimer);command('free-camera/stop')};
 $('previewInput').onclick=()=>command('follow/input',{enabled:!lastControl?.inputPreview,layout:document.getElementById('inputLayout').value});
@@ -80,11 +90,13 @@ function controlButtons(){
  const blocked=controlBusy||!controlConnected||(busy&&!(meta?.status==='Recording'&&['controller','stream'].includes(meta.mode)));
  const stopping=!!lastControl?.stopping;
  const controlling=controlBusy&&lastControl?.kind==='soldier';
- $('enterSoldier').disabled=blocked||!desktop||!/^\d+$/.test(selection)||meta?.mode!=='controller'||meta?.status!=='Recording';
+ const absent=memberChoice.value&&!members.includes(memberChoice.value);
+ memberChoice.disabled=blocked||!desktop||!members.length;
+ $('enterSoldier').disabled=!!absent||blocked||!desktop||!/^\d+$/.test(selection)||meta?.mode!=='controller'||meta?.status!=='Recording';
  $('exitSoldier').disabled=!controlConnected||!controlling||stopping;
  put('soldierStatus',!controlConnected?'Disconnected':!desktop?'Open the desktop panel for live control':
    controlling||lastControl?.kind==='soldier'&&lastControl.phase==='failed'?lastControl.message:
-   controlBusy?'Stop the active camera first':$('enterSoldier').disabled?'Waiting for a squad':'Ready to enter');
+   controlBusy?'Stop the active camera first':absent?'Choose a selected member':$('enterSoldier').disabled?'Waiting for a squad':'Ready to enter');
  $('orbitFields').disabled=controlBusy&&(!following||!lastControl?.ready||stopping);
  $('startFollow').disabled=blocked||!desktop||!/^\d+$/.test(selection)||!$('orbit').checkValidity();
  $('stopFollow').disabled=!controlConnected||!following||stopping;
@@ -100,7 +112,7 @@ function controlButtons(){
  $('testFreePose').disabled=blocked;
  
  $('copyPose').disabled=(controlBusy&&!freeActive)||!pose?.position||!Number.isFinite(pose.bearing)||!Number.isFinite(pose.pitch);
- if(!desktop&&$('controlStatus').textContent==='READY')put('controlHint','Live control requires Debug-Panel.cmd on your desktop (port 48732). The fixture is available here.');
+ if(!desktop&&$('controlStatus').textContent==='READY')put('controlHint','Live control requires Debug-Panel.cmd on your desktop. The fixture is available here.');
 }
 $('editZoom').oninput=()=>{$('zoomSlider').value=$('editZoom').value;controlButtons()};
 $('zoomSlider').oninput=()=>{$('editZoom').value=$('zoomSlider').value;controlButtons()};
@@ -203,8 +215,13 @@ events.onopen=()=>{controlConnected=true;showSelection();put('link','LOCAL / TEL
 events.onerror=()=>{controlConnected=false;selection='offline';showSelection();controlButtons();put('link','○ RECONNECTING');active=false;displayPose(null);draw()};
 events.onmessage=({data})=>{
  const e=JSON.parse(data);
+ if(e.enterKey){
+  const age=Date.now()-e.enterKey;
+  if(age>=0&&age<750&&!$('enterSoldier').disabled)$('enterSoldier').onclick();
+  return;
+ }
  if('autoCapture' in e){autoCapture=e.autoCapture;$('stop').disabled=!busy&&!autoCapture;}
- if(e.selection!==undefined){selection=e.selection;showSelection();controlButtons();}
+ if(e.selection!==undefined){selection=e.selection;updateMembers(e.members??(/^\d+$/.test(selection)?[selection]:[]));showSelection();controlButtons();}
  if(e.control){
   const entering=e.control.kind==='follow'&&!following;
   lastControl=e.control;

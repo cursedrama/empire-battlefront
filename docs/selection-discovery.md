@@ -20,6 +20,59 @@ candidate XML type name, and native XYZ position. An unavailable sample is not a
 selection. A valid empty selection explicitly says count=0. No camera calibration,
 memory writes, hooks or game-side commands are used.
 
+## Selection order and intentional entry
+
+On 16 December 2026, headless Ghidra inspection of the pinned retail build
+traced the dispatcher at RVA 0x2BD2F0 to 0x2BD360. This path checks membership
+(0x20A980), can promote a child to its parent (+0x2B0), processes the team,
+then walks TeamData (+0x110) from index zero upward using the array at +0x10
+and count at +0x18. It skips null and already listed entries. Eligible objects
+pass their +0x18 subobject to 0x20A9B0. That helper links the new node after
+the sentinel (list +8), with the old head as next, and replaces list +0x10.
+Thus a fresh full squad on this path should appear in **reverse roster order**
+followed by the team. A second newly added squad should precede the first.
+The previously observed descending IDs are consistent with this mechanism
+but do not establish a general ID sort or prove which path a mouse click uses.
+
+Ghidra also shows direct calls at 0x27FEAA and 0x287D8C to 0x2BD360.
+The former loops over IDs and resolves them through 0x2ACA60. These call
+sites alone do not identify a cursor hit or the origin of those IDs.
+
+Use the read-only -Units command above. On flat ground with a fixed RTS
+view, click one edge member, clear for two seconds, click the opposite edge,
+clear again and box-select the squad. Hold each selection for three seconds.
+Record click order and map. Compare zero-based listIndex, team, rosterIndex,
+ID and XYZ. A full nine-member squad predicts roster indices 8 through 0.
+An unavailable roster index means the selected parent or membership could
+not be validated. No cursor coordinate or hit object is captured here.
+
+Live check on Alderaan, 16 December 2026. All 40 samples of stationary
+team 40175 contained IDs 40165 through 40157 at list indices 0 through 8
+and corresponding roster indices 8 through 0. The team was last in every
+sample. This confirms the prediction for one sustained selection. The
+initiating click location was not recorded.
+
+After restart, the desktop list for team 40196 started with 40194 and
+ended with 40186. The native observer bound 40186 and measured a hold
+17.10 units from formation. A separate entry bound 40194 and reached
+71.87 units. Both recorded zero drift for eight teammates and verified
+camera restoration (1,173 and 1,533 custom copies respectively). Neither
+exit had a final neutral sample, so these runs establish target switching
+between sessions and camera restoration only. They do not demonstrate
+automatic recall on exit.
+
+The desktop controller emits friendly soldier IDs in traversal order. The
+default entry still checks the first ID at native startup. Choosing an ID
+sends an explicit pick, checked against the latest list by the server and
+a fresh local snapshot by the observer. Only the local copy is reordered.
+Normal full squad checks and paired identity refreshes still apply. A
+missing explicit choice blocks entry. Clear selection to reset the picker.
+Follow soldier acquires independently. During soldier control, F9 advances
+in the original traversal order once the current member settles. See
+[desktop hotkeys](movement.md#desktop-hotkeys) for the live trial.
+Cursor picking needs a verified hit result or calibrated projection and a
+sample taken while FoC has focus. The panel click itself is outside FoC.
+
 ## Static mapping
 
 The official Petroglyph x64 debug kit identifies manager and object classes. Ghidra

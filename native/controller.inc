@@ -1,4 +1,25 @@
 // FoC x64, build pinned by watch-foc-camera.ps1. No calls into the game.
+#include "soldier_keys.hpp"
+#pragma comment(lib,"user32.lib")
+// Only one controller stream per FoC process can offer F8 entry.
+// A named event lives only while its owner holds the handle.
+bool claimSoldierKey(Handle& owner,DWORD pid){
+    if(owner.h)return true;
+    const auto name=std::wstring(L"Local\\EmpireBattlefront.F8.")+std::to_wstring(pid);
+    HANDLE event=CreateEventW(nullptr,TRUE,FALSE,name.c_str());
+    if(!event)return false;
+    if(GetLastError()==ERROR_ALREADY_EXISTS){CloseHandle(event);return false;}
+    owner.h=event;
+    return true;
+}
+bool keyOwnerTest(){
+    Handle second{};
+    {
+        Handle first{};
+        if(!claimSoldierKey(first,GetCurrentProcessId())||claimSoldierKey(second,GetCurrentProcessId()))return false;
+    }
+    return claimSoldierKey(second,GetCurrentProcessId());
+}
 struct TacticalPose {
     Vec focus{},eye{};
     float rotation{},zoom{},target{},pitchRaw{},distanceRaw{},fovRaw{};
@@ -29,9 +50,12 @@ std::string selectionPreview(HANDLE h,uintptr_t base){
     std::vector<SelectedObject> objects;
     if(!readSelection(h,base,root,objects))return "unavailable";
     if(objects.empty())return "empty";
-    SoldierTrack candidate{};
-    const auto* target=candidate.update(root,objects);
-    return target?std::to_string(target->id):"unsupported";
+    std::string ids;
+    for(const auto& o:objects)if(eligibleSoldier(root,o)){
+        if(!ids.empty())ids+=',';
+        ids+=std::to_string(o.id);
+    }
+    return ids.empty()?"unsupported":ids;
 }
 int controllerWatch(HANDLE h,uintptr_t base,bool stream=false){
     uintptr_t mode=0,vt=0,getter=0,cam=0;
@@ -48,6 +72,11 @@ int controllerWatch(HANDLE h,uintptr_t base,bool stream=false){
     std::string lastSelection;
     ULONGLONG nextSelection=0;
     const bool reportSelection=stream&&option(L"EB_SELECTION",0,0,1)==1;
+    const bool hotkeys=reportSelection&&option(L"EB_SOLDIER_KEYS",0,0,1)==1;
+    const DWORD pid=GetProcessId(h);
+    SoldierKey toggle;
+    Handle keyOwner{};
+    ULONGLONG nextClaim=0;
     unsigned accepted=0;
     for(unsigned i=0;continuous||i<count;++i){
         std::array<float,64> data{};
@@ -67,10 +96,22 @@ int controllerWatch(HANDLE h,uintptr_t base,bool stream=false){
             }
         }else if(stream)emitPose(i,GetTickCount64()-start,nullptr);
         else if(i%20==0)std::cerr<<"Controller sample rejected at "<<i<<"\n";
-        if(reportSelection&&GetTickCount64()>=nextSelection){
+        bool enter=false;
+        if(hotkeys&&!keyOwner.h&&GetTickCount64()>=nextClaim){
+            nextClaim=GetTickCount64()+1000;
+            if(claimSoldierKey(keyOwner,pid))std::cout<<"F8 entry active"<<std::endl;
+            else if(!i)std::cout<<"F8 entry unavailable. Check other open panels."<<std::endl;
+        }
+        if(keyOwner.h){
+            DWORD foreground{};
+            GetWindowThreadProcessId(GetForegroundWindow(),&foreground);
+            enter=toggle.press(pid&&foreground==pid,(GetAsyncKeyState(VK_F8)&0x8000)!=0);
+        }
+        if(reportSelection&&(enter||GetTickCount64()>=nextSelection)){
             auto state=selectionPreview(h,base);
             if(state!=lastSelection)std::cout<<"@selection "<<state<<std::endl;
             lastSelection=state;
+            if(enter)std::cout<<"@soldier-toggle"<<std::endl;
             nextSelection=GetTickCount64()+150;
         }
         if(!std::cout)return 4;
@@ -80,6 +121,7 @@ int controllerWatch(HANDLE h,uintptr_t base,bool stream=false){
     return accepted?0:3;
 }
 bool poseTest(){
+    if(!soldierKeyTest()||!keyOwnerTest())return false;
     std::array<float,64> f{};
     TacticalPose p{};
     if(decodePose(f,p))return false;

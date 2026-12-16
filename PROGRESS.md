@@ -1,14 +1,83 @@
 # Empire Battlefront handoff
 
-Checkpoint: 15 December 2026. Read [AGENTS.md](AGENTS.md) for build and test instructions.
+Checkpoint: 16 December 2026. Read [AGENTS.md](AGENTS.md) for build and test instructions.
 
 ## Where to resume
 
-**Desktop soldier control awaits a live trial.** The native build and all
+**Next milestone — Battlefront II Classic (2005) discovery.** Preserve the
+verified FoC desktop controls as the regression baseline. Start with one
+original offline single-player session in the 32-bit game. The x86 fixture
+passed. Live guest inspection and cross-engine gameplay remain unverified.
+
+1. Build both architectures and run the tests in [AGENTS.md](AGENTS.md).
+   Run the [read-only bf2 probe](docs/native-probe.md) against the supported
+   installation. Verify the path, hash, architecture and module before
+   interpreting any gameplay state.
+2. Distinguish the local player from the camera. Record stationary turns,
+   straight movement, a stop and a respawn. Check that a fresh session
+   reacquires the correct player and rejects stale identity.
+3. Compare position, heading and camera telemetry in separate windows.
+   Establish axis directions, units and timing before attempting a live
+   bridge. Keep process addresses local and FoC authoritative.
+4. Later, test one voluntary handoff and safe return, then collision,
+   rendering and gameplay lifecycle. See the [architecture](docs/architecture.md).
+
+FoC regression checks remain available below. Cursor picking is deferred.
+The current prototype retains a 72-unit movement limit and requires the
+dashboard. It does not transfer AI ownership to Battlefront II.
+
+## FoC milestone evidence
+
+**16 December, free mouse orbit.** [Soldier camera](docs/camera-control.md#soldier-control-camera)
+uses the controlled member as the pivot. Mouse movement rotates the view,
+numpad movement follows the view, and F9 preserves the angles. The native
+build and all 27 tests passed with no skips. Cursor-based selection is
+deferred. Live orbit confirmed with two F9 switches, 10,778 verified
+copies and RTS restoration. Ground clipping and edge scrolling remain
+open. The first camera trial contained no movement writes.
+The subsequent [steering trial](docs/movement.md#camera-relative-steering)
+matched movement to the mouse-controlled bearing, switched members and
+restored the camera with zero teammate drift.
+
+**16 December, desktop hotkeys.** Keep the updated desktop panel open.
+Select a stationary squad in FoC. F8 enters or exits, F9 recalls the
+current member and cycles forward. [Live trial](docs/movement.md#desktop-hotkeys)
+on 40176 captured five successive switches from 40174 to 40169, zero
+teammate drift, final error 0.008 and verified camera restoration. The
+desktop watcher now arbitrates F8 across panels. The arbitration change
+passed its native ownership fixture. Port 48733 reported F8 entry active.
+One exit fixture run saw zero calls. It passed in isolation and on the
+full rerun (27 passed, zero skipped). Cause unknown. Last-to-first wrap and
+opposite-edge click comparisons remain unverified.
+
+**16 December, Alderaan.** [Untimed desktop control](docs/movement.md#alderaan-desktop-trial)
+resumed movement at 37.312 seconds from a stable hold. Recall, automatic
+return on sampled focus loss, re-entry after restart and two camera
+restorations verified. Eight teammates stayed stationary in both runs.
+The first selected member was roster index 8 in 40/40 read-only samples.
+On team 40196 the observer bound last-listed 40186, then 40194 in a
+separate session. Both camera restorations verified with zero teammate
+drift. The subsequent input-poll fix for focus loss during a simulation
+pause passed fixtures only. Repeat Alt-Tab while holding before treating
+that case as verified. Compare opposite-edge clicks and box selection
+with the read-only roster diagnostic next.
+
+**16 December, implementation.** [Selection order](docs/selection-discovery.md#selection-order-and-intentional-entry)
+now has a static explanation for the dispatcher path. The desktop picker
+can request a specific selected friendly ID before entering control. Leave
+First eligible selected for the baseline run. Re-enter with a different ID
+only after restoration. In-session cycling was added later the same day.
+Use the [session report](docs/movement.md#untimed-session-report) on exported
+JSON. The native build and 26 Node tests passed with zero skips. The
+desktop launcher served the updated panel on 48733 while 48732 was in use.
+The REA xref request timed out. Ghidra resolved the insertion path directly.
+See the live results above.
+
+**15 December baseline.** The native build and all
 25 tests passed, including camera restoration on STOP and pipe loss.
 The panel reported selection 40174. Control was left off.
 
-### Next live check
+### Desktop regression procedure
 
 1. Follow the [panel procedure](README.md#control-a-soldier) in an offline skirmish.
 2. Walk diagonally, release for five seconds, then resume in a different direction after 30 seconds of control. Check that the soldier starts from the held position and teammates stay still.

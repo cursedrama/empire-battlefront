@@ -19,11 +19,13 @@ test('desktop panel enables follow on a selection event and stop during follow',
  const ui=readFileSync(new URL('../panel/ui.mjs',import.meta.url),'utf8');
  const nodes=new Map();
  const getElementById=id=>{
-   if(!nodes.has(id))nodes.set(id,{disabled:true,valueAsNumber:1,validity:{valid:true},checkValidity:()=>true});
+   if(!nodes.has(id))nodes.set(id,{disabled:true,value:"",replaceChildren(...items){this.options=items},add(item){this.options.push(item)},valueAsNumber:1,validity:{valid:true},checkValidity:()=>true});
    return nodes.get(id);
  };
  let events;
- const context={document:{getElementById},location:{port:'48732'},window:{},selectionLabel,
+ const requests=[];
+ const context={Option:class{constructor(text,value){Object.assign(this,{text,value})}},
+   fetch:(url,options)=>{requests.push([url,JSON.parse(options.body)]);return {ok:true}},document:{getElementById,documentElement:{dataset:{desktop:'true'}}},location:{port:'48734'},window:{},selectionLabel,
    EventSource:class{constructor(){events=this}},clearInterval,clearTimeout};
  runInNewContext(ui.replace(/^import .*$/gm,'').replace('reference();calibration();','clear("controller");'),context);
  const send=e=>events.onmessage({data:JSON.stringify(e)});
@@ -36,9 +38,30 @@ test('desktop panel enables follow on a selection event and stop during follow',
  assert.equal(stop.disabled,true);
  const enter=getElementById('enterSoldier'),exit=getElementById('exitSoldier');
  assert.equal(enter.disabled,false);
+ send({selection:'40165',members:['40165','40164']});
+ const choice=getElementById('memberChoice');
+ assert.equal(choice.options[2].value,'40164');
+ choice.value='40164';
+ choice.onchange();
+ send({enterKey:Date.now()-5000});
+ assert.equal(requests.length,0);
+ send({enterKey:Date.now()});
+ assert.deepEqual(requests.pop(),['/soldier/start',{id:'40164',pick:true}]);
+ send({selection:'unavailable',members:[]});
+ assert.equal(enter.disabled,true);
+ send({selection:'40165',members:['40165','40163']});
+ assert.equal(enter.disabled,true);
+ send({selection:'empty',members:[]});
+ send({selection:'40165'});
+ enter.onclick();
+ assert.deepEqual(requests.pop(),['/soldier/start',{id:'40165',pick:false}]);
  send({control:{kind:'soldier',phase:'running',soldier:'40165',ready:true}});
  assert.equal(enter.disabled,true);
  assert.equal(exit.disabled,false);
+ send({enterKey:Date.now()});
+ assert.equal(requests.length,0);
+ send({control:{kind:'soldier',phase:'running',soldier:'40164',ready:true}});
+ assert.equal(getElementById('followId').textContent,'CONTROLLING #40164');
  assert.equal(start.disabled,true);
  send({selection:'empty'});
  assert.equal(exit.disabled,false);

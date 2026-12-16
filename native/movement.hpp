@@ -24,30 +24,13 @@ inline bool movementTest(){
         std::abs(std::hypot(diagonal.destination[0]-100,diagonal.destination[1]-200)-12)<.001f;
 }
 
-// Retail team accessors 0x4052d0 and 0x405300 use TeamData +0x10/+0x18.
-inline bool containsMember(HANDLE process,uintptr_t team,uintptr_t member){
-    uintptr_t data{},array{},check{};
-    int count{},endCount{};
-    if(!selectionRead(process,team,0x110,data)||!selectionRead(process,data,0x10,array)||
-       !selectionRead(process,data,0x18,count)||count<1||count>256)return false;
-    for(int i=0;i<count;++i){
-        const auto offset=sizeof(uintptr_t)*static_cast<uintptr_t>(i);
-        uintptr_t item{};
-        if(!selectionRead(process,array,offset,item))return false;
-        if(item==member)return selectionRead(process,team,0x110,check)&&check==data&&
-            selectionRead(process,data,0x10,check)&&check==array&&
-            selectionRead(process,data,0x18,endCount)&&endCount==count&&
-            selectionRead(process,array,offset,check)&&check==member;
-    }
-    return false;
-}
 inline bool membershipTest(){
     uintptr_t entries[]={0x20000,0x30000};
     uintptr_t data[]={0,0,reinterpret_cast<uintptr_t>(entries),2};
     uintptr_t object[35]{};object[34]=reinterpret_cast<uintptr_t>(data);
     const auto team=reinterpret_cast<uintptr_t>(object);
     auto h=GetCurrentProcess();
-    if(!containsMember(h,team,entries[1])||containsMember(h,team,0x40000))return false;
+    if(rosterIndex(h,team,entries[0])!=0||rosterIndex(h,team,entries[1])!=1||!containsMember(h,team,entries[1])||containsMember(h,team,0x40000))return false;
     data[3]=257;
     return !containsMember(h,team,entries[0]);
 }

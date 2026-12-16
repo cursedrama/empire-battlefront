@@ -9,12 +9,14 @@ import {Bridge} from './bridge.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const game=process.argv[2] || 'E:\\SteamLibrary\\steamapps\\common\\Star Wars Empire at War';
-const port=process.env.EB_DESKTOP==='1'?48732:48731;
-const host='127.0.0.1:'+port, clients=new Set();
+const desktop=process.env.EB_DESKTOP==='1';
+let port=desktop?48732:48731;
+const clients=new Set();
 let child, controlChild, captureMode, captureRecording=false, waiting=false, history=[], stopped=false;
 let controlState={phase:"idle",message:"No command submitted"};
 let freeSession=null;
-let autoCapture=port===48732, retryTimer, sessionReset=null, sessionStatus={};
+let lastSoldierExit=0;
+let autoCapture=desktop, retryTimer, sessionReset=null, sessionStatus={};
 let autoSettings={mode:"controller",frames:600,interval:50,stability:.05,pair:.02,timeout:500};
 const files=new Map([['/','panel/index.html'],['/icon.svg','panel/icon.svg'],['/ui.mjs','panel/ui.mjs'],['/selection.mjs','panel/selection.mjs'],['/heading.mjs','src/heading.mjs'],['/style.css','panel/style.css']]);
 function send(obj){
@@ -24,7 +26,7 @@ function send(obj){
     history.push(data);
     if(history.length>48000)history.splice(0,history.length-48000);
   }
-  for(const key of ["status","busy","pid","prompt","selection"])if(key in obj)sessionStatus[key]=obj[key];
+  for(const key of ["status","busy","pid","prompt","selection","members"])if(key in obj)sessionStatus[key]=obj[key];
   for(const res of clients){res.write(data);if(res.writableLength>16*1024*1024)res.destroy();}
 }
 function launch(cmd,args,env={}){
@@ -45,7 +47,7 @@ function scheduleAuto(delay=3000){
 }
 function finish(code){
   child=null;captureMode=null;captureRecording=false;waiting=false;
-  send({selection:'offline',status:stopped?'Stopped':autoCapture?'Waiting for FoC':code===0?'Complete':'Failed',busy:false,autoCapture,log:'Session ended • '+(stopped?'cancelled':'exit '+code)});
+  send({selection:'offline',members:[],status:stopped?'Stopped':autoCapture?'Waiting for FoC':code===0?'Complete':'Failed',busy:false,autoCapture,log:'Session ended • '+(stopped?'cancelled':'exit '+code)});
   scheduleAuto();
 }
 function start({mode,frames,interval,stability,pair,timeout}){
@@ -59,12 +61,26 @@ function start({mode,frames,interval,stability,pair,timeout}){
     bridge.attach('action',frame=>send({frame}));
     const feed=cameraFeed(bridge,timeout);
     const proc=launch('build/native/x64/camera_watch.exe',pid?(mode==='controller'?[pid,'--controller-stream',base]:[pid,'--'+mode]):[mode==='pose-fixture'?'--pose-fixture':'--gap-fixture'],
-      {EB_SELECTION:mode==="controller"?"1":"0",EB_CONTINUOUS:pid&&["controller","stream"].includes(mode)?"1":"0",EB_FRAMES:String(frames),EB_INTERVAL:String(interval),EB_PAIR:String(pair),EB_STABILITY:String(stability)});
+      {EB_SOLDIER_KEYS:desktop?"1":"0",EB_SELECTION:mode==="controller"?"1":"0",EB_CONTINUOUS:pid&&["controller","stream"].includes(mode)?"1":"0",EB_FRAMES:String(frames),EB_INTERVAL:String(interval),EB_PAIR:String(pair),EB_STABILITY:String(stability)});
     captureRecording=!!pid&&mode==='controller';
     send({status:pid?(mode==='controller'?'Recording':'Discovering'):'Testing',pid});
     createInterface({input:proc.stdout}).on('line',log=>{
-      const selected=/^@selection (empty|unavailable|unsupported|\d+)$/.exec(log);
-      if(selected&&mode==='controller'){send({selection:selected[1]});return;}
+      if(log==='@soldier-toggle'){
+        if(!desktop||mode!=='controller'||child!==proc||!captureRecording)return;
+        // Native F8 also stops the observer independently if capture stalls.
+        if(freeSession?.soldier){requestFreeStop();return;}
+        if(controlChild||Date.now()-lastSoldierExit<500)return;
+        // Transient only. Never replay a key press in event history.
+        const client=clients.values().next().value;
+        client?.write('data: '+JSON.stringify({enterKey:Date.now()})+'\n\n');
+        return;
+      }
+      const selected=/^@selection (empty|unavailable|unsupported|\d+(?:,\d+)*)$/.exec(log);
+      if(selected&&mode==='controller'){
+        const members=/^\d/.test(selected[1])?selected[1].split(','):[];
+        send({selection:members[0]??selected[1],members});
+        return;
+      }
       if(/^@(camera|candidate|pose) /.test(log)){
         try{feed.push(log);send({sample:log});}catch(e){send({log:e.message});proc.kill();}
       }else{
@@ -133,8 +149,11 @@ function sendFreePose(pose){
 function cameraControl(data,kind,fixture=false){
   const follow=kind==='follow';
   const soldier=kind==='soldier';
-  if(soldier&&(!captureRecording||captureMode!=='controller'||typeof data.id!=='string'||
-      !/^\d+$/.test(data.id)||data.id!==sessionStatus.selection))throw Error('Select one friendly Stormtrooper squad in live capture.');
+  if(soldier){
+    const selected=data.pick===true?sessionStatus.members?.includes(data.id):data.id===sessionStatus.selection;
+    if(!captureRecording||captureMode!=='controller'||typeof data.id!=='string'||!/^\d+$/.test(data.id)||!selected)
+      throw Error('Select one friendly Stormtrooper squad in live capture.');
+  }
   const movement=movementReport();
   let pendingFormation=null;
   const interactive=kind==="free"||follow||soldier;
@@ -147,7 +166,7 @@ function cameraControl(data,kind,fixture=false){
   if(controlChild)throw Error('A camera command is already running');
   if(interactive&&!fixture&&!clients.size)throw Error("Keep the dashboard connected during free camera");
   if(child&&!(captureRecording&&['controller','stream'].includes(captureMode)))throw Error('Wait for live recording or finish the current diagnostic');
-  if(!fixture&&port!==48732)throw Error('Live camera control requires the desktop panel');
+  if(!fixture&&!desktop)throw Error('Live camera control requires the desktop panel');
   if(!fixture&&!preview&&(!Number.isFinite(zoom)||zoom<0||zoom>1))throw Error('Enter a zoom target from 0 to 1');
   if(!fixture&&!follow&&!soldier&&preview&&(!validFreePose(pose)||(!interactive&&(!Number.isFinite(seconds)||seconds<1||seconds>15))))throw Error("Invalid XYZ, bearing, pitch, roll or preview duration");
   if(interactive)freeSession={follow,soldier,proc:null,latest:null,timer:null,stopping:false};
@@ -157,6 +176,7 @@ function cameraControl(data,kind,fixture=false){
   };
   updateControl({phase:'running',...details,fixture,message:fixture?'Running disposable native fixture':'Switch back to the running land battle now. Waiting up to 20 seconds for active camera updates.'});
   function finishControl(code,confirmed,clean){
+    if(soldier)lastSoldierExit=Date.now();
     controlChild=null;
     if(interactive){clearTimeout(freeSession?.timer);freeSession=null;}
     const ok=code===0&&confirmed&&clean;
@@ -173,10 +193,15 @@ function cameraControl(data,kind,fixture=false){
   function observe(pid,base){
     let confirmed=false,clean=false;
     const proc=controlChild=spawn('build/native/x64/camera_observe.exe',
-      soldier?[pid,base,'--soldier-control',data.id]:fixture?[interactive?'--interactive-self-test':preview?'--preview-self-test':'--entry-self-test']:follow?[pid,base,'--follow',...data.orbit.map(String)]:interactive?[pid,base,'--render-interactive',...pose.map(String)]:preview?[pid,base,'--render-preview',...pose.map(String),String(seconds)]:[pid,base,'--entry-zoom',String(zoom)],
+      soldier?[pid,base,'--soldier-control',data.pick===true?'pick='+data.id:data.id]:fixture?[interactive?'--interactive-self-test':preview?'--preview-self-test':'--entry-self-test']:follow?[pid,base,'--follow',...data.orbit.map(String)]:interactive?[pid,base,'--render-interactive',...pose.map(String)]:preview?[pid,base,'--render-preview',...pose.map(String),String(seconds)]:[pid,base,'--entry-zoom',String(zoom)],
       {cwd:root,windowsHide:true,detached:true,stdio:[interactive?'pipe':'ignore','pipe','pipe']});
     if(interactive){freeSession.proc=proc;proc.stdin.on('error',()=>{});if(freeSession.stopping)proc.stdin.end('STOP\n');}
     function line(log){
+      if(soldier&&/^Soldier switched \d+$/.test(log)){
+        details.soldier=log.split(' ')[2];
+        updateControl({...controlState,soldier:details.soldier});
+        onLine(log);return;
+      }
       if(soldier&&log.startsWith('Soldier status ')){
         if(!controlState.stopping)updateControl({...controlState,message:log.slice(15)});
         return;
@@ -270,18 +295,25 @@ function cameraControl(data,kind,fixture=false){
       onLine('Process verification failed'+(identity.trim()?': '+identity.trim():''));
       return finishControl(code||2,false,false);
     }
+    if(soldier&&(!captureRecording||match[1]!==sessionStatus.pid||!sessionStatus.members?.includes(data.id))){
+      onLine('Capture or soldier changed before entry.');
+      return finishControl(2,false,false);
+    }
     if(interactive&&freeSession.stopping){onLine('Free camera cancelled before launch');return finishControl(0,false,true);}
     onLine('Verified FoC PID '+match[1]+'; launching native '+kind);
     observe(match[1],match[2]);
   });
 }
-http.createServer(async(req,res)=>{
+const server=http.createServer(async(req,res)=>{
+  const host='127.0.0.1:'+port;
   res.setHeader('Cache-Control','no-store');
   res.setHeader('Content-Security-Policy',"default-src 'self'; frame-ancestors 'none'; object-src 'none'");
   if(req.headers.host!==host)return res.writeHead(403).end();
   if(req.method==='GET'&&files.has(req.url)){
     const type=req.url==='/'?'text/html':req.url.endsWith('css')?'text/css':req.url.endsWith('svg')?'image/svg+xml':'text/javascript';
-    return res.writeHead(200,{'Content-Type':type+';charset=utf-8'}).end(readFileSync(root+files.get(req.url)));
+    const file=readFileSync(root+files.get(req.url));
+    const body=req.url==='/'&&desktop?file.toString().replace('<html ','<html data-desktop="true" '):file;
+    return res.writeHead(200,{'Content-Type':type+';charset=utf-8'}).end(body);
   }
   if(req.method==='GET'&&req.url==='/events'){
     res.writeHead(200,{'Content-Type':'text/event-stream'});
@@ -293,7 +325,7 @@ http.createServer(async(req,res)=>{
   try{
     let body='';for await(const chunk of req){body+=chunk;if(body.length>1024)throw Error('Request too long');}
     const data=JSON.parse(body);
-    if(req.url==='/start'&&!child&&!controlChild){clearTimeout(retryTimer);autoCapture=data.mode==='controller'&&port===48732;if(autoCapture)autoSettings={...data};start(data);}
+    if(req.url==='/start'&&!child&&!controlChild){clearTimeout(retryTimer);autoCapture=data.mode==='controller'&&desktop;if(autoCapture)autoSettings={...data};start(data);}
     else if(req.url==='/zoom')cameraControl(data,'zoom');
     else if(req.url==='/zoom-test')cameraControl(data,'zoom',true);
     else if(req.url==='/preview')cameraControl(data,'preview');
@@ -312,6 +344,12 @@ http.createServer(async(req,res)=>{
     else throw Error('Action unavailable');
     res.end('OK');
   }catch(e){if(/^\/(zoom|preview)(-test)?$/.test(req.url))send({log:'[camera control rejected] '+e.message});res.writeHead(400).end(e.message);}
-}).listen(port,'127.0.0.1',()=>console.log('Empire Battlefront panel - native zoom v2 - http://'+host));
+});
+server.on('error',error=>{
+  if(!desktop||error.code!=='EADDRINUSE'||port>=65535)throw error;
+  server.listen(++port,'127.0.0.1');
+});
+server.once('listening',()=>console.log('Empire Battlefront panel - native zoom v2 - http://127.0.0.1:'+port));
+server.listen(port,'127.0.0.1');
 process.on('SIGINT',()=>{if(controlChild){requestFreeStop();console.log('Camera command still running. Wait for cleanup before stopping this server.');return;}process.exit(0);});
 process.on('exit',()=>child?.kill());

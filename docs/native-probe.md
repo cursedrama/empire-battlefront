@@ -30,7 +30,7 @@ This validates process architecture, main module and in-memory PE header through
 
 ## Live verification
 
-The first Forces of Corruption offline process inspection succeeded (x64, main module and in-memory PE header verified). Battlefront II live inspection is still pending. The separate local watcher found camera position candidates on Alderaan and Polus. Unit positions remain unverified.
+The first Forces of Corruption offline process inspection succeeded (x64, main module and in-memory PE header verified). Battlefront II live inspection is still pending. The separate local watcher found camera position candidates on Alderaan and Polus. Later [selection captures](selection-discovery.md) verified FoC member positions.
 
 ## Next gate
 
