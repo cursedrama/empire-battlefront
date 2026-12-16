@@ -1,6 +1,14 @@
 param(
     [Parameter(Mandatory)][string]$GameRoot,
     [string[]]$Addresses,
+    [ValidateSet('layout0','layout1','adjust','read','layout0-pair','layout1-pair','adjust-pair','read-pair','result-pair','inline-pair','state-pair','recovery-pair','state-squad','recovery-squad')][string]$FormationProbe,
+    [string]$FormationBuild,
+    [switch]$TrialSix,
+    [switch]$TrialNumpad,
+    [switch]$TrialFollowPad,
+    [switch]$TrialWalk,
+    [switch]$TrialHold,
+    [ValidateSet(36,72)][int]$WalkRadius = 36,
     [switch]$Rotation,
     [switch]$RenderProbe, [double[]]$PreviewPose, [ValidateRange(1,15)][double]$PreviewSeconds = 8, [switch]$HookProbe, [ValidateRange(0,1)][double]$EntryZoom, [ValidateRange(0,1)][double]$HookZoom, [switch]$Observe, [switch]$Controller, [switch]$Units, [switch]$VerifyOnly, [switch]$Heading, [switch]$Stream, [switch]$Discover
 )
@@ -21,6 +29,29 @@ $matches = @(foreach ($proc in $visible) {
 if ($matches.Count -ne 1) { throw "Build verified. Expected one running FoC process at $exe. Visible by name = $($visible.Length). Matching path = $($matches.Count)." }
 $watcher = [IO.Path]::Combine($root, 'build\native\x64\camera_watch.exe')
 if (-not [IO.File]::Exists($watcher)) { throw 'Run tools/build-native.ps1 first.' }
+if ($PSBoundParameters.ContainsKey('WalkRadius') -and !$TrialWalk) { throw 'WalkRadius requires TrialWalk.' }
+if ($TrialSix -or $TrialNumpad -or $TrialFollowPad -or $TrialWalk -or $TrialHold) {
+    $trials = @($TrialSix,$TrialNumpad,$TrialFollowPad,$TrialWalk,$TrialHold) | Where-Object { $_.IsPresent }
+    if (@($trials).Count -ne 1 -or ($PSBoundParameters.Keys | Where-Object { $_ -notin 'GameRoot','TrialSix','TrialNumpad','TrialFollowPad','TrialWalk','TrialHold','WalkRadius','FormationBuild' })) {
+        throw 'Use one trial with -GameRoot and optionally -FormationBuild.'
+    }
+    if (!$FormationBuild) { $FormationBuild = Join-Path $root 'build\native' }
+    $observer = Join-Path $FormationBuild 'x64\camera_observe.exe'
+    $option = if ($TrialWalk) { '--trial-walk' } elseif ($TrialFollowPad) { '--trial-follow-pad' } elseif ($TrialNumpad) { '--trial-numpad' } else { '--trial-six' }
+    if ($TrialWalk -and $WalkRadius -eq 72) { $option = '--trial-walk72' }
+    if ($TrialHold) { $option = '--trial-hold' }
+    & $observer $matches[0].Id $matches[0].MainModule.BaseAddress.ToInt64() $option
+    exit $LASTEXITCODE
+}
+if ($FormationProbe -or $FormationBuild) {
+    if (!$FormationProbe -or ($PSBoundParameters.Keys | Where-Object { $_ -notin 'GameRoot','FormationProbe','FormationBuild' })) {
+        throw 'Use -FormationProbe with -GameRoot and optionally -FormationBuild.'
+    }
+    if (!$FormationBuild) { $FormationBuild = Join-Path $root 'build\native' }
+    $observer = Join-Path $FormationBuild 'x64\camera_observe.exe'
+    & $observer $matches[0].Id $matches[0].MainModule.BaseAddress.ToInt64() "--formation-$($FormationProbe.ToLowerInvariant())"
+    exit $LASTEXITCODE
+}
 if ($VerifyOnly) {
     if ($Controller) { "$($matches[0].Id) $($matches[0].MainModule.BaseAddress.ToInt64())" }
     else { $matches[0].Id }

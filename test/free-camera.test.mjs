@@ -5,6 +5,22 @@ import {createInterface} from 'node:readline';
 import {existsSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 const exe=fileURLToPath(new URL('../build/native/x64/camera_observe.exe',import.meta.url));
+for(const stop of ['STOP\n',''])test('soldier camera restores on '+(stop?'exit':'pipe disconnect'),
+ {skip:process.platform!=='win32'||!existsSync(exe),timeout:9000},async()=>{
+  const p=spawn(exe,['--soldier-self-test']);
+  const lines=[];
+  p.stdin.on('error',()=>{});
+  createInterface({input:p.stdout}).on('line',line=>{
+    lines.push(line);
+    if(line.includes('Custom render transform copied'))p.stdin.end(stop);
+  });
+  const code=await new Promise((resolve,reject)=>{p.on('error',reject);p.on('close',resolve)});
+  const output=lines.join('\n');
+  assert.equal(code,0,output);
+  assert.match(output,/Secondary hits=[1-9]/);
+  assert.match(output,/Original render transform resumed/);
+  assert.match(output,/cleanup=ok/);
+});
 test('interactive renderer accepts another pose beyond its prior fixture time cap and restores on STOP',
  {skip:process.platform!=='win32'||!existsSync(exe),timeout:9000},async()=>{
  const p=spawn(exe,['--interactive-self-test']);

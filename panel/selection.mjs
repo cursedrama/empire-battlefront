@@ -1,5 +1,9 @@
 export function selectionLabel(connected,selection,control){
   if(!connected)return 'DISCONNECTED';
+  if(control?.kind==='soldier'&&control.phase==='running'){
+    if(control.stopping)return 'RESTORING CAMERA';
+    return (control.ready?'CONTROLLING #':'ENTERING #')+control.soldier;
+  }
   if(control?.kind==='follow'&&control.phase==='running'){
     if(control.stopping)return 'RESTORING CAMERA';
     return control.soldier?'FOLLOWING #'+control.soldier:'ACQUIRING TARGET';

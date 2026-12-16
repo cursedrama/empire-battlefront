@@ -24,7 +24,7 @@ The current prototype runs alongside the original Forces of Corruption game. A l
 | Track a selected Stormtrooper | Verified in FoC |
 | Follow soldier camera | Verified in FoC with a Stormtrooper |
 | Preview movement and inspect squad formation | Verified in FoC |
-| Control a soldier directly | Planned |
+| Walk, hold position and recall one soldier in FoC | Verified in timed trials |
 | Connect Battlefront II to a live RTS battle | Planned |
 
 Zoom and free camera have been tested in the original game. Automatic camera tracking has also been verified after a full game restart. The project is experimental and currently targets a specific 64-bit Steam build of Forces of Corruption. Other builds need separate verification.
@@ -81,6 +81,15 @@ Replace the example path with your own Empire at War installation directory. Kee
 
 Camera readings start automatically. You can also use `Debug-Panel.cmd` if the default installation path in `src/panel.mjs` matches your game location.
 
+### Control a soldier
+
+1. In an offline land skirmish, select one stationary, full friendly Stormtrooper squad.
+2. Click **Enter soldier control** in the desktop panel. Switch back to FoC with Num Lock on and leave the keys released for two seconds.
+3. Walk with numpad **8/4/5/6**. Combine directions to move diagonally. Release to hold position within 72 units of the formation slot. Press **0** on the numpad to return to formation.
+4. Press **F8** or click **Exit soldier control** to restore the RTS camera. Switching away from FoC releases the hold.
+
+This experimental panel mode has no input timer. See [movement research](docs/movement.md) for validation status.
+
 ### Follow a soldier
 
 1. Start the desktop panel and select a Stormtrooper squad in an offline FoC land battle.
@@ -133,7 +142,7 @@ You can also edit the six pose values directly in the dashboard. The free camera
 | Verified in FoC | Track one Stormtrooper through movement and multi-selection, then release on deselection |
 | Verified in FoC | Follow a selected Stormtrooper with the third-person camera |
 | Verified in FoC | Rotate the camera with the direction of travel of a tracked Stormtrooper |
-| Next | Test independent movement for one member and restore its formation slot |
+| Next | Verify extended soldier control from the desktop panel |
 | Planned | Investigate terrain clipping |
 | Planned | Develop the native Battlefront II (2005) adapter and calibrate both coordinate systems |
 | Planned | Transfer player control of one existing soldier while the RTS battle continues |

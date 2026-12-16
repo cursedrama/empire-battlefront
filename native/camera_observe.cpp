@@ -36,10 +36,132 @@ void print(const Vec& v){std::cout<<"["<<v[0]<<","<<v[1]<<","<<v[2]<<"]";}
 #include "selection.inc"
 #include "follow.hpp"
 #include "movement.hpp"
+// One local output per call. FoC recomputes the unshifted destination on release.
+struct SixUnitTrial {
+    ULONGLONG baseline{},start{};
+    DWORD thread{};
+    unsigned writes{},released{};
+    float shift{};
+    Vec origin{},neutral{},center{},sibling{},slot{};
+    bool stopped{};
+    float step(ULONGLONG now,DWORD tid,bool ready,const Vec& member,const Vec& desired,
+               const Vec& team,const Vec& other,const Vec& base,bool manual=false){
+        if(stopped)return 0;
+        if(!ready){
+            if(start)stopped=true;
+            baseline=0;return 0;
+        }
+        if(!baseline){
+            baseline=now;thread=tid;origin=member;neutral=desired;center=team;sibling=other;slot=base;
+            return 0;
+        }
+        if(thread!=tid||team!=center||slot!=base||std::hypot(desired[0]-neutral[0],desired[1]-neutral[1])>1.f){
+            stopped=true;return 0;
+        }
+        if(!start){
+            if(now-baseline<1000)return 0;
+            if(std::hypot(member[0]-origin[0],member[1]-origin[1])>.1f||
+               std::hypot(other[0]-sibling[0],other[1]-sibling[1])>.1f||
+               std::hypot(member[0]-desired[0],member[1]-desired[1])>3.9f){stopped=true;return 0;}
+            start=now;
+            shift=desired[0]>=team[0]?6.f:-6.f;
+        }
+        if(manual)return 0;
+        if(now-start>=2000||writes>=80){++released;return 0;}
+        return shift;
+    }
+};
+static int padKeys(){
+    int mask=0;
+    for(int k=0;k<4;++k)if(GetAsyncKeyState(VK_NUMPAD0+("8456"[k]-'0'))&0x8000)mask|=1<<k;
+    return mask;
+}
+struct PadTrial {
+    bool armed=false;
+    ULONGLONG until=0;
+    Vec offset(ULONGLONG now,bool ready,int keys,const RenderMatrix& camera){
+        if(!ready||(until&&now>=until)||!renderMatrixValid(camera)){armed=false;return {};}
+        if(!keys){armed=true;return {};}
+        if(!armed)return {};
+        int f=int(bool(keys&1))-int(bool(keys&4)),r=int(bool(keys&8))-int(bool(keys&2));
+        float n=std::hypot(camera[0],camera[4])*std::hypot(float(f),float(r));
+        if(n<.95f)return {};
+        return {6.f*(r*camera[0]-f*camera[4])/n,6.f*(r*camera[4]+f*camera[0])/n,0};
+    }
+};
+// Recompute from actual progress, so repeated calls while blocked cannot build up distance.
+static Vec walkingOffset(Vec position,Vec neutral,Vec intent,float limit=36.f){
+    if(intent[0]==0&&intent[1]==0)return {};
+    Vec d{position[0]-neutral[0]+2*intent[0],position[1]-neutral[1]+2*intent[1],0};
+    const float radius=std::hypot(d[0],d[1]);
+    if(radius>limit){d[0]*=limit/radius;d[1]*=limit/radius;}
+    return d;
+}
+struct HoldPosition {
+    bool moving=false,holding=false;
+    Vec anchor{};
+    Vec update(bool enabled,bool recall,Vec pos,Vec neutral,Vec intent,float limit){
+        if(!enabled||recall){moving=holding=false;return {};}
+        if(intent[0]||intent[1]){
+            moving=true;holding=false;
+            return walkingOffset(pos,neutral,intent,limit);
+        }
+        // Capture actual world XY once. Never chase the release-frame lead point.
+        if(moving){anchor=pos;moving=false;holding=true;}
+        if(!holding)return {};
+        Vec d{anchor[0]-neutral[0],anchor[1]-neutral[1],0};
+        const float radius=std::hypot(d[0],d[1]);
+        if(radius>limit){d[0]*=limit/radius;d[1]*=limit/radius;}
+        return d;
+    }
+};
+static bool trialTest(){
+    Vec slotCenter{100,200,10},forward{0,6,0};
+    HoldPosition hold;
+    Vec release{100,226,11},later{100,227,12};
+    if(hold.update(true,false,release,slotCenter,{},72)!=Vec{}||
+       hold.update(true,false,release,slotCenter,forward,72)!=Vec{0,38,0}||
+       hold.update(true,false,release,slotCenter,{},72)!=Vec{0,26,0}||
+       hold.update(true,false,later,slotCenter,{},72)!=Vec{0,26,0}||
+       hold.update(true,true,later,slotCenter,forward,72)!=Vec{}||
+       hold.update(true,false,later,slotCenter,{},72)!=Vec{})return false;
+    hold.update(true,false,later,slotCenter,forward,72);
+    hold.update(true,false,later,slotCenter,{},72);
+    if(!hold.holding||hold.update(false,false,later,slotCenter,{},72)!=Vec{}||hold.holding)return false;
+    if(walkingOffset({100,215,10},slotCenter,forward)!=Vec{0,27,0}||
+       walkingOffset({100,230,10},slotCenter,forward)!=Vec{0,36,0}||
+       walkingOffset({100,230,10},slotCenter,{})!=Vec{}||
+       walkingOffset({100,230,10},slotCenter,{0,-6,0})!=Vec{0,18,0})return false;
+    PadTrial pad;
+    auto camera=makeRenderMatrix(0,0,1,90,-45,0);
+    if(pad.offset(0,true,1,camera)!=Vec{}||pad.offset(1,true,0,camera)!=Vec{})return false;
+    auto diagonal=pad.offset(2,true,9,camera);
+    auto edge=walkingOffset({150,250,10},slotCenter,diagonal,72);
+    auto turn=walkingOffset({100,250,10},slotCenter,pad.offset(3,true,8,camera),72);
+    if(std::abs(std::hypot(edge[0],edge[1])-72)>.001f||std::abs(edge[0]-edge[1])>.001f||
+       turn!=Vec{12,50,0}||walkingOffset({150,250,10},slotCenter,{},72)!=Vec{})return false;
+    if(std::abs(std::hypot(diagonal[0],diagonal[1])-6)>.001f||
+       pad.offset(3,true,1,camera)[1]!=6||pad.offset(4,true,2,camera)[0]!=-6||
+       pad.offset(5,true,4,camera)[1]!=-6||pad.offset(6,true,8,camera)[0]!=6||
+       pad.offset(7,true,5,camera)!=Vec{}||pad.offset(8,false,8,camera)!=Vec{}||
+       pad.offset(9,true,8,camera)!=Vec{}||pad.offset(10,true,0,camera)!=Vec{}||
+       pad.offset(11,true,1,makeRenderMatrix(0,0,1,0,-45,0))[0]!=6)return false;
+    Vec p{10,5,2},team{},other{2,3,4},slot{0,12,0};
+    for(int reason=0;reason<5;++reason){
+        SixUnitTrial t;
+        if(t.step(1,7,true,p,p,team,other,slot)||t.step(1001,7,true,p,p,team,other,slot)!=6)return false;
+        Vec moved{15,5,2};
+        if(t.step(1200,7,true,moved,p,team,other,slot)!=6)return false;
+        if(t.step(reason==0?3001:1300,reason==1?8:7,reason!=2,moved,p,
+                  reason==3?p:team,other,reason==4?p:slot))return false;
+        if(t.step(3100,7,true,moved,p,team,other,slot))return false;
+    }
+    return true;
+}
 struct Slot {
     DWORD tid;
     HANDLE thread;
-    DWORD64 dr0,dr7;
+    DWORD64 dr0,dr7,dr1;
 };
 struct Count {unsigned total=0,active=0;};
 volatile LONG interrupted=0;
@@ -52,7 +174,326 @@ class Observer {
     DWORD pid_;
     HANDLE process_;
     uintptr_t base_,target_;
+    uintptr_t secondSite_=0;
+    unsigned secondHits_=0;
+    ULONGLONG lastFollowCopy_=0;
     bool fixture_;
+    bool formationProbe_=false;
+    struct Pair {
+        SelectedObject team,member[2];
+        uintptr_t data[2]{},manager{};
+    } pair_;
+    bool paired_=false;
+    bool trial_=false;
+    bool panelSoldier_=false;
+    std::string soldierStatus_;
+    SixUnitTrial pulse_{};
+    bool keypad_=false;
+    bool walking_=false;
+    bool holdMode_=false;
+    HoldPosition hold_{};
+    float walkLimit_=36;
+    std::map<uintptr_t,SelectedObject> controls_;
+    float controlPeak_=0;
+    PadTrial pad_{};
+    unsigned samples_[2]{};
+    ULONGLONG nextSample_[2]{};
+    bool selectedPair(Pair& out){
+        SelectionRoot root{};
+        std::vector<SelectedObject> objects;
+        if(!readSelection(process_,base_,root,objects))return false;
+        out.manager=root.manager;
+        for(const auto& o:objects)if(o.typeName=="STORMTROOPER_TEAM"&&o.owner==root.player){
+            if(out.team.address)return false;
+            out.team=o;
+        }
+        if(!out.team.address)return false;
+        if(walking_){
+            uintptr_t roster{};
+            int count{};
+            if(!selectionRead(process_,out.team.address,0x110,roster)||
+               !selectionRead(process_,roster,0x18,count)||count<2||count>256)return false;
+            int seen=0;
+            for(const auto& o:objects){
+                if(o.typeName!="SQUAD_STORMTROOPER"||o.owner!=root.player)continue;
+                uintptr_t parent{};
+                if(!selectionRead(process_,o.address,0x2b0,parent)||parent!=out.team.address)return false;
+                if(!paired_){
+                    if(!containsMember(process_,parent,o.address)||!controls_.emplace(o.address,o).second)return false;
+                }else{
+                    auto it=controls_.find(o.address);
+                    if(it==controls_.end()||it->second.id!=o.id)return false;
+                    if(o.address!=pair_.member[0].address){
+                        const auto& p=it->second.position;
+                        const float drift=std::hypot(o.position[0]-p[0],o.position[1]-p[1]);
+                        if(!std::isfinite(drift))return false;
+                        if(drift>controlPeak_)controlPeak_=drift;
+                        if(drift>.5f)pulse_.stopped=true;
+                    }
+                }
+                ++seen;
+            }
+            if(seen!=count||controls_.size()!=size_t(count))return false;
+        }
+        int i=0;
+        for(const auto& o:objects){
+            if(o.typeName!="SQUAD_STORMTROOPER"||o.owner!=root.player)continue;
+            if(paired_&&o.address!=pair_.member[0].address&&o.address!=pair_.member[1].address)continue;
+            uintptr_t parent{},manager{},data{},vt{};
+            if(!selectionRead(process_,o.address,0x2b0,parent)||parent!=out.team.address||
+               !selectionRead(process_,o.address,0x2b8,manager)||manager!=root.manager||
+               !containsMember(process_,parent,o.address)||
+               !selectionRead(process_,o.address,0xa8,data)||!selectionRead(process_,data,0,vt)||
+               vt!=base_+0x8998b0)return false;
+            const int index=paired_?int(o.address==pair_.member[1].address):i;
+            out.member[index]=o;out.data[index]=data;
+            if(++i==2)break;
+        }
+        return i==2&&out.data[0]&&out.data[1]&&out.data[0]!=out.data[1]&&out.member[0].id!=out.member[1].id;
+    }
+    static constexpr uintptr_t desiredExit=0x62c3a7;
+    static constexpr uintptr_t inlineRead=0x62d931;
+    static constexpr uintptr_t stateCall=0x62cb09;
+    static constexpr uintptr_t recoveryCompare=0x62bd41;
+    struct SquadMember {
+        SelectedObject object;
+        unsigned hits{},recovery{};
+        float peak{};
+    };
+    std::map<uintptr_t,SquadMember> squad_;
+    bool squadSnapshot(bool bind,uintptr_t data=0,DWORD tid=0,const CONTEXT* ctx=nullptr){
+        SelectionRoot root{};
+        std::vector<SelectedObject> objects;
+        if(!readSelection(process_,base_,root,objects))return false;
+        const SelectedObject* team=nullptr;
+        for(const auto& o:objects)if(o.typeName=="STORMTROOPER_TEAM"&&o.owner==root.player){
+            if(team)return false;
+            team=&o;
+        }
+        if(!team)return false;
+        if(bind){pair_.team=*team;pair_.manager=root.manager;}
+        if(team->address!=pair_.team.address||team->id!=pair_.team.id||
+           root.manager!=pair_.manager||team->owner!=pair_.team.owner)return false;
+        for(const auto& o:objects){
+            if(o.typeName!="SQUAD_STORMTROOPER"||o.owner!=root.player)continue;
+            if(!bind&&o.address!=squad_.at(data).object.address)continue;
+            uintptr_t p{},manager{},loc{},vt{};
+            if(!selectionRead(process_,o.address,0x2b0,p)||p!=team->address||
+               !selectionRead(process_,o.address,0x2b8,manager)||manager!=root.manager||
+               !containsMember(process_,p,o.address)||!selectionRead(process_,o.address,0xa8,loc)||
+               !selectionRead(process_,loc,0,vt)||vt!=base_+0x8998b0)return false;
+            if(bind){
+                if(!squad_.emplace(loc,SquadMember{o}).second)return false;
+                continue;
+            }
+            auto& m=squad_.at(data);
+            uintptr_t parent{};
+            unsigned state{},teamState{};
+            float speed{};
+            if(loc!=data||o.id!=m.object.id||!selectionRead(process_,data,0x48,state)||
+               !selectionRead(process_,data,0xec,speed)||!std::isfinite(speed)||
+               !selectionRead(process_,p,0xa8,parent)||!selectionRead(process_,parent,0x48,teamState))return false;
+            const bool compare=target_-base_==recoveryCompare;
+            const unsigned next=compare?state:unsigned(ctx->Rdx);
+            float distance{},threshold{};
+            if(compare){
+                Vec a{},b{};
+                if(ctx->Rbp<ctx->Rsp+0x39||ctx->Rbp-ctx->Rsp>4096||
+                   !selectionRead(process_,ctx->Rbp-0x39,0,a)||!selectionRead(process_,ctx->Rbp-0x29,0,b)||
+                   !read(process_,base_+0xa4431c,threshold))return false;
+                distance=std::hypot(a[0]-b[0],a[1]-b[1]);
+                if(!std::isfinite(distance)||!std::isfinite(threshold))return false;
+                if(distance>m.peak)m.peak=distance;
+            }
+            const bool recovering=state==41||state==42||next==41||next==42;
+            if(recovering)++m.recovery;
+            if(!m.hits++||state!=next||recovering||(compare&&distance>=threshold)){
+                std::cout<<"tick="<<GetTickCount64()<<" thread="<<tid<<" id="<<o.id
+                         <<" teamState="<<teamState<<" state="<<state<<" speed="<<speed;
+                if(compare)std::cout<<" distance="<<distance<<" threshold="<<threshold;
+                else std::cout<<" next="<<next;
+                std::cout<<" teamXYZ=";print(team->position);std::cout<<" xyz=";print(o.position);std::cout<<"\n";
+            }
+            return true;
+        }
+        return bind&&squad_.size()>=2;
+    }
+    ULONGLONG nextPosition_=0;
+    bool refreshPair(Pair& fresh){
+        auto same=[](const SelectedObject& a,const SelectedObject& b){
+            return a.address==b.address&&a.id==b.id&&a.owner==b.owner;
+        };
+        return selectedPair(fresh)&&fresh.manager==pair_.manager&&same(fresh.team,pair_.team)&&
+            same(fresh.member[0],pair_.member[0])&&same(fresh.member[1],pair_.member[1])&&
+            fresh.data[0]==pair_.data[0]&&fresh.data[1]==pair_.data[1];
+    }
+    void samplePositions(){
+        const auto now=GetTickCount64();
+        if(now<nextPosition_)return;
+        nextPosition_=now+500;
+        Pair fresh{};
+        std::cout<<"positionTick="<<now;
+        if(refreshPair(fresh)){
+            std::cout<<" team="<<fresh.team.id;print(fresh.team.position);
+            for(const auto& o:fresh.member){std::cout<<" member="<<o.id;print(o.position);}
+        }else std::cout<<" unavailable";
+        std::cout<<"\n";
+    }
+    std::map<std::pair<int,uintptr_t>,ULONGLONG> nextResult_;
+    void pairHit(uintptr_t data,DWORD tid,uintptr_t site,const CONTEXT& c){
+        const int i=data==pair_.data[0]?0:1;
+        const auto now=GetTickCount64();
+        if(data!=pair_.data[i]||now<nextSample_[i])return;
+        uintptr_t caller{};
+        Vec result{};
+        if(site==desiredExit){
+            // Before restoring RSI/RDI, R11 points to saved RDI followed by the return address.
+            uintptr_t ret{};
+            if(!selectionRead(process_,c.R11,8,ret)||ret<base_){++errors_;interrupted=1;return;}
+            caller=ret-base_;
+            uintptr_t expected{};
+            switch(caller){
+                case 0x62bcbe:case 0x62d211:expected=c.Rbp-0x29;break;
+                case 0x62c535:expected=c.R11+0x30;break;
+                case 0x62ce56:expected=c.Rbp-9;break;
+                default:++errors_;interrupted=1;return;
+            }
+            if(!trial_&&now<nextResult_[{i,caller}])return;
+            if(c.Rsi!=expected||c.Rsi<c.R11+16||c.Rsi-c.R11>4096||
+               !selectionRead(process_,c.Rsi,0,result)||
+               !std::isfinite(result[0])||!std::isfinite(result[1])||!std::isfinite(result[2])){
+                std::cerr<<"Unexpected desired position buffer\n";++errors_;interrupted=1;return;
+            }
+            nextResult_[{i,caller}]=now+250;
+        }
+        Pair fresh{};
+        if(!refreshPair(fresh)){
+            std::cerr<<"Pair validation lost. Ending capture.\n";++errors_;interrupted=1;return;
+        }
+        if(trial_&&i==0){
+            uintptr_t parent{};
+            unsigned state{},teamState{};
+            float speed{};
+            Vec slot{};
+            DWORD foreground{};
+            GetWindowThreadProcessId(GetForegroundWindow(),&foreground);
+            if(!selectionRead(process_,fresh.team.address,0xa8,parent)||
+               !selectionRead(process_,parent,0x48,teamState)||!selectionRead(process_,parent,0xec,speed)||
+               !selectionRead(process_,data,0x48,state)||!selectionRead(process_,data,0x114,slot)){
+                ++errors_;interrupted=1;return;
+            }
+            const bool cameraReady=!secondSite_||(lastFollowCopy_&&now-lastFollowCopy_<500&&
+                !previewAbort_&&!previewRestored_&&!errors_&&!skipped_&&now<previewUntil_);
+            if(panelSoldier_&&foreground!=pid_){
+                pulse_.start=pulse_.baseline=0;
+                pad_.armed=false;
+                hold_={};
+            }
+            const bool ready=cameraReady&&!interrupted&&!interactiveStopping_&&foreground==pid_&&speed==0&&teamState==22&&
+                (state==0||(pulse_.start&&(state==41||state==42)));
+            const auto& pos=fresh.member[0].position;
+            float dx=pulse_.step(now,tid,ready,pos,result,fresh.team.position,fresh.member[1].position,slot,keypad_);
+            float dy=0;
+            if(keypad_){
+                if(!pad_.until&&pulse_.start)pad_.until=panelSoldier_?UINT64_MAX:secondSite_?previewUntil_-(walkLimit_==72?9000:5000):now+9500;
+                uintptr_t mode{},controller{};
+                RenderMatrix camera{};
+                const bool enabled=ready&&pulse_.start&&!pulse_.stopped&&now<pad_.until&&
+                    (GetKeyState(VK_NUMLOCK)&1)&&selectionRead(process_,base_,0xb15418,mode)&&
+                    selectionRead(process_,mode,0x330,controller)&&selectionRead(process_,controller,0xc8,camera);
+                const int keys=padKeys();
+                const auto delta=pad_.offset(now,enabled,keys,secondSite_?previewMatrix_:camera);
+                dx=delta[0]*(secondSite_?2.f:1.f);dy=delta[1]*(secondSite_?2.f:1.f);
+                if(walking_){
+                    auto offset=walkingOffset(pos,result,delta,walkLimit_);
+                    if(holdMode_){
+                        const bool recall=enabled&&(GetAsyncKeyState(VK_NUMPAD0)&0x8000);
+                        if(recall)pad_.armed=false;
+                        offset=hold_.update(enabled&&pad_.armed,recall,pos,result,delta,walkLimit_);
+                        if(!panelSoldier_)std::cout<<"hold="<<hold_.holding<<" recall="<<recall<<" ";
+                        else {
+                            std::string status=pulse_.stopped?"Squad changed. Restoring camera":
+                                foreground!=pid_?"Switch to FoC":!(GetKeyState(VK_NUMLOCK)&1)?"Enable Num Lock":
+                                !ready||!pulse_.start?"Waiting for stationary squad":recall?"Returning to formation":
+                                !pad_.armed?"Release movement keys":hold_.holding?"Holding position":
+                                hold_.moving?"Walking":state==0?"Ready":"Returning to formation";
+                            if(status!=soldierStatus_){
+                                soldierStatus_=status;
+                                std::cout<<"Soldier status "<<status<<"\n"<<std::flush;
+                            }
+                            if(pulse_.stopped)stopInteractive();
+                        }
+                    }
+                    dx=offset[0];dy=offset[1];
+                }
+                if(!panelSoldier_)std::cout<<"keys="<<keys<<" armed="<<pad_.armed<<" dy="<<dy<<" ";
+                if(dx||dy)pulse_.released=0;
+                else if(pulse_.writes)++pulse_.released;
+            }
+            if(dx||dy){
+                MEMORY_BASIC_INFORMATION region{};
+                auto ptr=reinterpret_cast<void*>(c.Rsi);
+                std::array<float,2> xy{result[0]+dx,result[1]+dy},check{};
+                const SIZE_T bytes=keypad_?sizeof(xy):sizeof(float);
+                SIZE_T n{};
+                if(c.R11!=c.Rsp+0xb0||c.Rsi%4||!VirtualQueryEx(process_,ptr,&region,sizeof(region))||
+                   region.State!=MEM_COMMIT||region.Protect!=PAGE_READWRITE||
+                   !WriteProcessMemory(process_,ptr,xy.data(),bytes,&n)||n!=bytes||
+                   !read(process_,c.Rsi,check)||check!=xy){
+                    std::cerr<<"Trial output verification failed\n";++errors_;interrupted=1;return;
+                }
+                ++pulse_.writes;
+            }
+            if(!panelSoldier_)std::cout<<"state="<<state<<" shift="<<dx<<" stopped="<<pulse_.stopped<<" ";
+        }
+        if(panelSoldier_)return;
+        if(site==recoveryCompare){
+            // The caller holds current and desired XY in adjacent stack vectors.
+            Vec current{},desired{};
+            unsigned state{};
+            float threshold{},yaw{};
+            if(c.Rbp<c.Rsp+0x39||c.Rbp-c.Rsp>4096||
+               !selectionRead(process_,c.Rbp-0x39,0,current)||
+               !selectionRead(process_,c.Rbp-0x29,0,desired)||
+               !selectionRead(process_,data,0x48,state)||
+               !selectionRead(process_,fresh.member[i].address,0x8c,yaw)||
+               !read(process_,base_+0xa4431c,threshold)){
+                ++errors_;interrupted=1;return;
+            }
+            const float dx=desired[0]-current[0],dy=desired[1]-current[1];
+            const float distance=std::sqrt(dx*dx+dy*dy);
+            if(!std::isfinite(distance)||!std::isfinite(threshold)||!std::isfinite(yaw)){
+                ++errors_;interrupted=1;return;
+            }
+            std::cout<<"state="<<state<<" distance="<<distance<<" threshold="<<threshold
+                     <<" yaw="<<yaw<<" delta=["<<dx<<","<<dy<<"] ";
+        }
+        if(site==stateCall){
+            uintptr_t parent{};
+            unsigned state{},teamState{};
+            float speed{},teamSpeed{},yaw{};
+            Vec slot{},jiggle{};
+            if(!selectionRead(process_,fresh.team.address,0xa8,parent)||
+               !selectionRead(process_,parent,0x48,teamState)||!selectionRead(process_,parent,0xec,teamSpeed)||
+               !selectionRead(process_,data,0x48,state)||!selectionRead(process_,data,0xec,speed)||
+               !selectionRead(process_,data,0x114,slot)||!selectionRead(process_,data,0x12c,jiggle)||
+               !selectionRead(process_,fresh.member[i].address,0x8c,yaw)){
+                ++errors_;interrupted=1;return;
+            }
+            std::cout<<"teamState="<<teamState<<" state="<<state<<" next="<<unsigned(c.Rdx)
+                     <<" speed="<<speed<<" teamSpeed="<<teamSpeed<<" yaw="<<yaw<<" base=";
+            print(slot);std::cout<<" jiggle=";print(jiggle);std::cout<<" ";
+        }
+        nextSample_[i]=now+((site==0x62c268||site==inlineRead)?250:0);
+        ++samples_[i];
+        std::cout<<"tick="<<now<<" thread="<<tid<<" hit="<<fresh.member[i].id<<" team="<<fresh.team.id;
+        print(fresh.team.position);
+        for(const auto& o:fresh.member){std::cout<<" member="<<o.id;print(o.position);}
+        if(site==desiredExit){
+            std::cout<<" return=0x"<<std::hex<<caller<<std::dec<<" desired=";print(result);
+        }
+        std::cout<<"\n";
+    }
     std::map<DWORD,Slot> slots_;
     std::map<std::pair<DWORD,uintptr_t>,Count> counts_;
     unsigned skipped_=0,errors_=0;
@@ -198,12 +639,17 @@ class Observer {
         }
         DWORD available=0;
         if(!PeekNamedPipe(inputPipe_,nullptr,0,nullptr,&available,nullptr)){stopInteractive();return;}
+        if(panelSoldier_&&!fixture_){
+            DWORD focus{};
+            GetWindowThreadProcessId(GetForegroundWindow(),&focus);
+            if(focus==pid_&&(GetAsyncKeyState(VK_F8)&0x8000)){stopInteractive();return;}
+        }
         if(following_){
             if(now-orbit_.tick>=16&&!followSample(now)){
                 std::cout<<"Follow target lost. Restoring RTS camera.\n"<<std::flush;
                 stopInteractive();return;
             }
-        }else moveInteractive(now);
+        }else if(!panelSoldier_)moveInteractive(now);
         if(!available)return;
         char bytes[1024];DWORD got=0;
         if(!ReadFile(inputPipe_,bytes,available<sizeof(bytes)?available:sizeof(bytes),&got,nullptr)||!got){stopInteractive();return;}
@@ -212,6 +658,7 @@ class Observer {
         while((end=inputBuffer_.find('\n'))!=std::string::npos){
             auto line=inputBuffer_.substr(0,end);inputBuffer_.erase(0,end+1);
             if(line=="STOP"){stopInteractive();return;}
+            if(panelSoldier_)continue;
             if(line.size()>256)continue;
             std::istringstream in(line);in.imbue(std::locale::classic());
             std::string op,extra;float v[6]{};
@@ -277,6 +724,13 @@ class Observer {
         // The observed callsite uses a temporary matrix at caller RSP+0x20.
         // At callee entry the pushed return address makes it RSP+0x28.
         if(renderPreview_&&!previewAbort_&&!interrupted&&!interactiveStopping_&&renderMatches_>=5){
+            if(secondSite_&&!fixture_){
+                Pair current{};
+                if(!refreshPair(current)||!orbit_.sample(current.member[0].position,GetTickCount64(),interactivePose_,previewMatrix_)){
+                    std::cerr<<"Follow validation lost. Releasing camera.\n";
+                    previewAbort_=true;interrupted=1;
+                }
+            }
             if(!fixture_&&sample.argument!=sample.stack+0x28){
                 ++renderRejected_;previewAbort_=true;std::cerr<<"Preview refused: argument is not the verified stack temporary.\n";
             }else if(!previewUntil_){
@@ -317,6 +771,7 @@ class Observer {
             if(!writeArgument(sample.argument,sample.original)){++errors_;previewAbort_=true;std::cerr<<"Stack argument restoration failed.\n";}
             if(ok){
                 ++previewCopies_;
+                if(secondSite_)lastFollowCopy_=GetTickCount64();
                 if(interactive_&&sample.revision!=appliedRevision_){
                     appliedRevision_=sample.revision;auto now=GetTickCount64();
                     if((!following_&&!keyMoving_)||now-lastPoseReport_>=100){
@@ -406,7 +861,8 @@ class Observer {
         if(!GetThreadContext(h,&c)||(c.Dr7&0x20ff)){
             CloseHandle(h);++skipped_;return false;
         }
-        Slot s{tid,h,c.Dr0,c.Dr7};
+        Slot s{tid,h,c.Dr0,c.Dr7,c.Dr1};
+        if(secondSite_){c.Dr1=secondSite_;c.Dr7=(c.Dr7&~0xF00000ull)|4;}
         c.Dr0=target_;c.Dr7=(c.Dr7&~0xF0000ull)|1;
         if(!SetThreadContext(h,&c)){CloseHandle(h);++skipped_;return false;}
         slots_.emplace(tid,s);return true;
@@ -421,7 +877,9 @@ class Observer {
         }
         CONTEXT c{};c.ContextFlags=CONTEXT_DEBUG_REGISTERS;
         bool ok=GetThreadContext(s.thread,&c)!=FALSE;
-        if(ok){c.Dr0=s.dr0;c.Dr7=s.dr7;c.Dr6&=~1ull;ok=SetThreadContext(s.thread,&c)!=FALSE;}
+        if(ok){c.Dr0=s.dr0;c.Dr7=s.dr7;c.Dr6&=~1ull;
+            if(secondSite_){c.Dr1=s.dr1;c.Dr6&=~2ull;}
+            ok=SetThreadContext(s.thread,&c)!=FALSE;}
         if(!paused)ResumeThread(s.thread);
         if(ok){CloseHandle(s.thread);slots_.erase(it);}
         return ok;
@@ -439,7 +897,9 @@ class Observer {
         if(code!=EXCEPTION_SINGLE_STEP)return DBG_EXCEPTION_NOT_HANDLED;
         auto it=slots_.find(e.dwThreadId);if(it==slots_.end())return DBG_EXCEPTION_NOT_HANDLED;
         CONTEXT c{};c.ContextFlags=zoomCall_?CONTEXT_ALL:CONTEXT_CONTROL|CONTEXT_INTEGER|CONTEXT_DEBUG_REGISTERS;
-        if(!GetThreadContext(it->second.thread,&c)||!(c.Dr6&1))return DBG_EXCEPTION_NOT_HANDLED;
+        if(!GetThreadContext(it->second.thread,&c))return DBG_EXCEPTION_NOT_HANDLED;
+        const bool secondary=secondSite_&&c.Rip==secondSite_&&(c.Dr6&2);
+        if(!secondary&&!(c.Dr6&1))return DBG_EXCEPTION_NOT_HANDLED;
         if(renderMode_&&finishRender(c,e.dwThreadId,it->second.thread))return DBG_CONTINUE;
         if(callPending_&&e.dwThreadId==callThread_&&c.Rip==zoomCall_+5){
             if(finishZoom(c,e.dwThreadId,it->second.thread))return DBG_CONTINUE;
@@ -447,9 +907,31 @@ class Observer {
             // Do not detach at the artificial return site.
             return DBG_EXCEPTION_NOT_HANDLED;
         }
-        if(c.Rip!=target_)return DBG_EXCEPTION_NOT_HANDLED;
+        if(!secondary&&c.Rip!=target_)return DBG_EXCEPTION_NOT_HANDLED;
+        if(secondary){++secondHits_;c.Dr6&=~2ull;}
         uintptr_t ret=0;
-        if(read(process_,c.Rsp,ret)){
+        if(secondary&&(fixture_||interrupted||previewAbort_||interactiveStopping_)){
+            // The disposable child interleaves test updates with renderer calls.
+        }else if(formationProbe_&&(!secondSite_||secondary)){
+            const auto site=c.Rip-base_;
+            uintptr_t data=(site==0x5ac7eb||site==0x5ace8c)?c.Rax:c.Rcx;
+            if(site==inlineRead||site==recoveryCompare)data=c.Rsi;
+            if(site==desiredExit){
+                data=0;
+                uintptr_t owner{};
+                if((c.Rax&255)==1&&selectionRead(process_,c.Rdi,0x28,owner))
+                    for(int i=0;i<2;++i)if(owner==pair_.member[i].address)data=pair_.data[i];
+            }
+            auto& count=counts_[{e.dwThreadId,site}];++count.total;
+            uintptr_t vt{};
+            if(data&&read(process_,data,vt)&&vt==base_+0x8998b0){
+                ++count.active;
+                if(paired_)pairHit(data,e.dwThreadId,site,c);
+                if(squad_.count(data)&&!squadSnapshot(false,data,e.dwThreadId,&c)){
+                    std::cerr<<"Squad validation lost\n";++errors_;interrupted=1;
+                }
+            }
+        }else if(read(process_,c.Rsp,ret)){
             auto caller=ret>=base_&&ret-base_<0x10000000?ret-base_:ret;
             auto& count=counts_[{e.dwThreadId,caller}];++count.total;
             if(renderMode_){
@@ -474,6 +956,38 @@ class Observer {
 public:
     Observer(DWORD pid,HANDLE p,uintptr_t base,uintptr_t target,bool fixture):
         pid_(pid),process_(p),base_(base),target_(target),fixture_(fixture){}
+    void configureFormationProbe(){formationProbe_=true;}
+    bool startSoldierSession(){
+        panelSoldier_=true;
+        float pose[6]{};
+        return configureInteractive(previewMatrix_,pose);
+    }
+    void configureTrial(bool keypad,bool walking,bool extended,bool hold){
+        holdMode_=hold;
+        trial_=true;keypad_=keypad;walking_=walking;
+        if(extended)walkLimit_=72;
+    }
+    void dualSites(uintptr_t secondary){
+        secondSite_=secondary;
+        if(!fixture_){
+            orbit_.distance=36;orbit_.height=15;orbit_.bearing=90;orbit_.smoothing=60;
+            configurePreview({},walkLimit_==72?40000:36000);
+        }
+    }
+    bool bindSquad(){
+        if(!squadSnapshot(true)){std::cerr<<"Select one friendly Stormtrooper squad.\n";return false;}
+        std::cout<<"team="<<pair_.team.id<<" members="<<squad_.size()<<"\n";
+        return true;
+    }
+    bool bindPair(const wchar_t* expected=nullptr){
+        if(!selectedPair(pair_)){std::cerr<<"Select one friendly squad with two valid members.\n";return false;}
+        if(expected&&std::to_wstring(pair_.member[0].id)!=expected){
+            std::cerr<<"Selected soldier changed before entry.\n";return false;
+        }
+        paired_=true;
+        std::cout<<"team="<<pair_.team.id<<" target="<<pair_.member[0].id<<" sibling="<<pair_.member[1].id<<"\n";
+        return true;
+    }
     void configureRender(){renderMode_=true;}
     bool configureInteractive(const RenderMatrix& m,const float* pose){
         inputPipe_=GetStdHandle(STD_INPUT_HANDLE);
@@ -514,9 +1028,19 @@ public:
             std::cerr<<"Could not disable debugger kill-on-exit; detached.\n";return 2;
         }
         std::cout<<(renderPreview_?"Render preview armed. Ctrl+C ends preview. Custom transform is passed to the native setter.\n":zoomCall_?"Engine zoom interception armed. Ctrl+C cancels before dispatch.\n":"Observation started. No camera writes. Ctrl+C ends sampling.\n")<<std::flush;
+        if(trial_)std::cout<<(holdMode_?"Numpad 8456 moves. Release to hold. Numpad 0 recalls. Ctrl+C stops.\n":keypad_?"Numpad 8456 trial. Release to return. Ctrl+C stops.\n":"Six-unit temporary destination trial. Ctrl+C stops.\n")<<std::flush;
         auto start=GetTickCount64();bool ended=false,clean=true,restored=false,pendingWarning=false;unsigned events=0;
+        std::vector<DWORD> disarmed;
+        ULONGLONG releaseDeadline=0;
+        auto stopRequested=[&](){
+            if(!secondSite_||fixture_||!previewWrites_)return interrupted!=0;
+            if(!interrupted&&!previewAbort_)return false;
+            if(!releaseDeadline)releaseDeadline=GetTickCount64()+2000;
+            return previewRestored_||GetTickCount64()>=releaseDeadline;
+        };
         while(!ended){
             pollInteractive();
+            if(paired_&&(target_-base_==inlineRead||target_-base_==desiredExit))samplePositions();
             DEBUG_EVENT e{};
             if(!WaitForDebugEvent(&e,100)){
                 if(GetLastError()!=ERROR_SEM_TIMEOUT){++errors_;break;}
@@ -526,7 +1050,7 @@ public:
                 }
                 bool pendingOverride=false;for(const auto& item:renderPending_)pendingOverride|=item.second.overridden;
                 const bool previewExpired=renderPreview_&&!interactive_&&previewUntil_&&GetTickCount64()>=previewUntil_+2000;
-                if(!callPending_&&(!pendingOverride||renderPreview_)&&(interactive_?interactiveDeadline(start):(interrupted||previewExpired||GetTickCount64()-start>=milliseconds||events>=50000||callComplete_)))break;
+                if(!callPending_&&!pendingOverride&&(interactive_?interactiveDeadline(start):(stopRequested()||previewExpired||GetTickCount64()-start>=milliseconds||(!secondSite_&&events>=50000)||callComplete_)))break;
                 continue;
             }
             ++events;DWORD disposition=DBG_CONTINUE;
@@ -547,26 +1071,49 @@ public:
                 case EXIT_PROCESS_DEBUG_EVENT:ended=true;break;
             }
             const bool previewExpired=renderPreview_&&!interactive_&&previewUntil_&&GetTickCount64()>=previewUntil_+2000;
-            const bool stop=ended||(!callPending_&&(interactive_?interactiveDeadline(start):(interrupted||GetTickCount64()-start>=milliseconds||events>=50000||callComplete_||(renderMode_&&!renderPreview_&&renderMatches_>=30)||previewRestored_||previewExpired)));
+            const bool stop=ended||(!callPending_&&(interactive_?interactiveDeadline(start):(stopRequested()||GetTickCount64()-start>=milliseconds||(!secondSite_&&events>=50000)||callComplete_||(renderMode_&&!renderPreview_&&renderMatches_>=30)||previewRestored_||previewExpired)));
             bool pendingOverride=false;
             for(const auto& item:renderPending_)pendingOverride|=item.second.overridden;
-            if(stop&&!ended&&(!pendingOverride||renderPreview_)){
+            if(stop&&!ended&&!pendingOverride){
                 // All threads are stopped by the debugger while this event is pending.
                 std::vector<DWORD> ids;for(auto& kv:slots_)ids.push_back(kv.first);
+                disarmed=ids;
                 for(auto tid:ids)if(!restore(tid,true)){clean=false;std::cerr<<"Slot restore failed for "<<tid<<"\n";}
                 restored=slots_.empty();
             }
             if(!ContinueDebugEvent(e.dwProcessId,e.dwThreadId,disposition)){++errors_;break;}
-            if(stop&&(!pendingOverride||renderPreview_))break;
+            if(stop&&!pendingOverride)break;
         }
         if(!ended){
             // Suspend each observed thread only while restoring its debug slot.
             // Keep the debugger attached until all slots have been restored.
             if(!restored){
                 std::vector<DWORD> ids;for(auto& kv:slots_)ids.push_back(kv.first);
+                disarmed=ids;
                 for(DWORD tid:ids)if(!restore(tid,false)){clean=false;std::cerr<<"Slot restore failed for "<<tid<<"\n";}
             }
-            if(clean&&!DebugActiveProcessStop(pid_)){clean=false;std::cerr<<"Detach failed: "<<GetLastError()<<"\n";}
+            // Another thread may already have queued a hit when we cleared DR0.
+            // Drain only our exact execution site on previously armed threads.
+            if(clean&&!renderMode_&&!zoomCall_){
+                const auto until=GetTickCount64()+250;
+                DEBUG_EVENT pending{};
+                while(GetTickCount64()<until&&WaitForDebugEvent(&pending,25)){
+                    DWORD status=DBG_CONTINUE;
+                    if(pending.dwDebugEventCode==EXCEPTION_DEBUG_EVENT){
+                        status=DBG_EXCEPTION_NOT_HANDLED;
+                        const auto& ex=pending.u.Exception;
+                        if(ex.dwFirstChance&&ex.ExceptionRecord.ExceptionCode==EXCEPTION_SINGLE_STEP&&
+                           reinterpret_cast<uintptr_t>(ex.ExceptionRecord.ExceptionAddress)==target_){
+                            for(auto& tid:disarmed)if(tid==pending.dwThreadId){tid=0;status=DBG_CONTINUE;break;}
+                        }
+                    }else if(pending.dwDebugEventCode==LOAD_DLL_DEBUG_EVENT&&pending.u.LoadDll.hFile)
+                        CloseHandle(pending.u.LoadDll.hFile);
+                    else if(pending.dwDebugEventCode==EXIT_PROCESS_DEBUG_EVENT)ended=true;
+                    if(!ContinueDebugEvent(pending.dwProcessId,pending.dwThreadId,status)){++errors_;break;}
+                    if(ended)break;
+                }
+            }
+            if(clean&&!ended&&!DebugActiveProcessStop(pid_)){clean=false;std::cerr<<"Detach failed: "<<GetLastError()<<"\n";}
         }else{
             for(auto& kv:slots_)CloseHandle(kv.second.thread);slots_.clear();
         }
@@ -575,9 +1122,9 @@ public:
         for(auto& kv:counts_){
             auto [tid,caller]=kv.first;auto n=kv.second;
             total+=n.total;active+=n.active;
-            std::cout<<"thread="<<tid<<" returnRva=0x"<<std::hex<<caller<<std::dec<<" calls="<<n.total<<" activeController="<<n.active<<"\n";
+            std::cout<<"thread="<<tid<<(formationProbe_?" siteRva=0x":" returnRva=0x")<<std::hex<<caller<<std::dec<<" calls="<<n.total<<(formationProbe_?" locomotorMatches=":" activeController=")<<n.active<<"\n";
         }
-        std::cout<<"calls="<<total<<" activeController="<<active<<" skippedThreads="<<skipped_<<" errors="<<errors_<<" cleanup="<<(clean?"ok":"FAILED")<<"\n";
+        std::cout<<"calls="<<total<<(formationProbe_?" locomotorMatches=":" activeController=")<<active<<" skippedThreads="<<skipped_<<" errors="<<errors_<<" cleanup="<<(clean?"ok":"FAILED")<<"\n";
         if(!clean){
             // Do not exit a debugger leaving execution breakpoints installed.
             // Retry while keeping the target alive. No game memory is touched.
@@ -602,6 +1149,11 @@ public:
             else if(activeHits_<50)std::cerr<<"Too few active camera updates ("<<activeHits_<<"/50). Return to the game.\n";
             else std::cerr<<"Camera calls did not satisfy the verified caller or stack checks; zoom was not dispatched.\n";
         }
+        if(secondSite_){
+            if(walking_)std::cout<<"Other members="<<controls_.size()-1<<" peakXYDrift="<<controlPeak_<<" stopped="<<pulse_.stopped<<"\n";
+            std::cout<<"Secondary hits="<<secondHits_<<" trialWrites="<<pulse_.writes<<" neutralAfter="<<pulse_.released<<"\n";
+            if((!panelSoldier_&&!secondHits_)||skipped_||(!panelSoldier_&&!fixture_&&(!pulse_.writes||!pulse_.released)))++errors_;
+        }
         if(renderMode_){
             if(renderPreview_&&!previewRestored_&&previewWrites_>0)
                 std::cerr<<"Original pose return was not observed. Breakpoints detached; normal controller resumes on the next render update.\n";
@@ -612,6 +1164,23 @@ public:
             }
             return clean&&renderMatches_>0&&!renderMismatches_&&!errors_?0:3;
         }
+        if(trial_){
+            std::cout<<"trialWrites="<<pulse_.writes<<" neutralAfter="<<pulse_.released<<" stopped="<<pulse_.stopped<<"\n";
+            if(!pulse_.writes||!pulse_.released)return 3;
+        }
+        if(paired_){
+            std::cout<<"targetSamples="<<samples_[0]<<" siblingSamples="<<samples_[1]<<"\n";
+            if(!samples_[0]||!samples_[1])return 3;
+        }
+        bool complete=true;
+        for(const auto& item:squad_){
+            const auto& m=item.second;
+            std::cout<<"member="<<m.object.id<<" samples="<<m.hits<<" recoverySamples="<<m.recovery;
+            if(target_-base_==recoveryCompare)std::cout<<" peak="<<m.peak;
+            std::cout<<"\n";
+            if(!m.hits)complete=false;
+        }
+        if(formationProbe_)return clean&&active&&complete&&!errors_&&!skipped_?0:3;
         return clean&&active>0&&(!zoomCall_||(callComplete_&&callVerified_&&!multipleThreads_))?0:3;
     }
 };
@@ -637,6 +1206,7 @@ uintptr_t fixtureCallRva(){
     return 0;
 }
 int wmain(int argc,wchar_t** argv){
+    if(argc==2&&std::wstring(argv[1])==L"--trial-self-test")return trialTest()?0:1;
     SetConsoleCtrlHandler(cancel,TRUE);
     if(argc==2&&(std::wstring(argv[1])==L"--render-fixture-child"||std::wstring(argv[1])==L"--preview-fixture-child")){
         const bool previewFixture=std::wstring(argv[1])==L"--preview-fixture-child";
@@ -644,7 +1214,7 @@ int wmain(int argc,wchar_t** argv){
         RenderMatrix source{1,0,0,10,0,1,0,20,0,0,1,30},inner{};
         FixtureRender c{};c.inner=&inner;
         auto start=GetTickCount64();
-        while(GetTickCount64()-start<3500){source[3]+=1;fixtureSetTransform(&c,&source);
+        while(GetTickCount64()-start<3500){source[3]+=1;fixtureUpdate(&c);fixtureSetTransform(&c,&source);
             if(c.matrix[3]==1000)++custom;Sleep(10);}
         if(previewFixture&&!custom)return 2;
         return renderMatrixEqual(source,c.matrix)&&renderMatrixEqual(source,inner)&&sink>100?0:1;
@@ -667,7 +1237,8 @@ int wmain(int argc,wchar_t** argv){
         return 0;
     }
     bool followFixture=argc==2&&std::wstring(argv[1])==L"--follow-render-test";
-    bool interactiveFixture=followFixture||(argc==2&&std::wstring(argv[1])==L"--interactive-self-test");
+    const bool soldierFixture=argc==2&&std::wstring(argv[1])==L"--soldier-self-test";
+    bool interactiveFixture=soldierFixture||followFixture||(argc==2&&std::wstring(argv[1])==L"--interactive-self-test");
     if(argc==2&&std::wstring(argv[1])==L"--follow-self-test"){
         if(!formationTest()||!membershipTest()||!movementTest()||!followTest()||!selectionTest())return 1;
         std::cout<<"Follow camera geometry and smoothing OK\n";return 0;
@@ -686,7 +1257,12 @@ int wmain(int argc,wchar_t** argv){
     bool previewFixture=interactiveFixture||(argc==2&&std::wstring(argv[1])==L"--preview-self-test");
     bool preview=interactive||previewFixture||(argc==11&&std::wstring(argv[3])==L"--render-preview");
     bool renderFixture=previewFixture||(argc==2&&std::wstring(argv[1])==L"--render-self-test");
-    bool renderProbe=preview||renderFixture||(argc==4&&std::wstring(argv[3])==L"--render-probe");
+    const bool panelSoldier=argc==5&&std::wstring(argv[3])==L"--soldier-control";
+    const bool hold=panelSoldier||(argc==4&&std::wstring(argv[3])==L"--trial-hold");
+    const bool extended=hold||(argc==4&&std::wstring(argv[3])==L"--trial-walk72");
+    const bool walking=extended||(argc==4&&std::wstring(argv[3])==L"--trial-walk");
+    const bool followPad=walking||(argc==4&&std::wstring(argv[3])==L"--trial-follow-pad");
+    bool renderProbe=followPad||preview||renderFixture||(argc==4&&std::wstring(argv[3])==L"--render-probe");
     float params[7]{1000,2000,300,90,-20,10,0.5f};
     if(preview&&!previewFixture&&!follow)for(int i=0;i<(interactive?6:7);++i){
         wchar_t* end=nullptr;params[i]=wcstof(argv[4+i],&end);
@@ -697,6 +1273,29 @@ int wmain(int argc,wchar_t** argv){
        std::abs(params[3])>360||std::abs(params[4])>89||std::abs(params[5])>180||
        (!interactive&&(params[6]<(previewFixture?0.5f:1.f)||params[6]>15)))){
         std::cerr<<"Preview values outside bounds (duration 1-15 seconds, pitch -89..89).\n";return 2;
+    }
+    struct FormationSite { const wchar_t* option; uintptr_t rva; std::array<unsigned char,14> bytes; };
+    const FormationSite sites[]={
+        {L"--formation-recovery",0x62bd41,{0x41,0x0f,0x2f,0xc8,0x0f,0x86,0xfc,0,0,0,0x83,0x7e,0x48,0x2a}},
+        {L"--formation-state",0x62cb09,{0xe8,0x42,0xc7,0xf2,0xff,0x48,0x63,0x43,0x48,0x83,0xf8,0x2a,0x0f,0x87}},
+        {L"--formation-inline",0x62d931,{0xf3,0x0f,0x10,0xbe,0x14,1,0,0,0x45,0x0f,0x57,0xe6,0xf3,0x44}},
+        {L"--formation-result",0x62c3a7,{0x49,0x8b,0x5b,0x18,0x49,0x8b,0x73,0x20,0x45,0x0f,0x28,0x5b,0xa0,0x45}},
+        {L"--formation-layout1",0x5ac7eb,{0xf3,0x0f,0x11,0xa8,0x14,1,0,0,0xf3,0x0f,0x11,0x80,0x18,1}},
+        {L"--formation-layout0",0x5ace8c,{0xf3,0x44,0x0f,0x11,0xa8,0x14,1,0,0,0x44,0x89,0xa0,0x1c,1}},
+        {L"--formation-adjust",0x5acfaf,{0xf3,0x0f,0x11,0xa9,0x14,1,0,0,0x45,0x84,0xff,0x0f,0x84,0x87}},
+        {L"--formation-read",0x62c268,{0xf3,0x44,0x0f,0x10,0x91,0x14,1,0,0,0xf3,0x44,0x0f,0x58,0x91}}
+    };
+    const FormationSite* site=nullptr;
+    bool paired=false,squad=false;
+    const bool keypad=followPad||(argc==4&&std::wstring(argv[3])==L"--trial-numpad");
+    const bool trial=keypad||(argc==4&&std::wstring(argv[3])==L"--trial-six");
+    if(argc==4||panelSoldier)for(const auto& s:sites){
+        if(trial&&s.rva==0x62c3a7){site=&s;paired=true;}
+        if(s.rva!=0x62bd41&&s.rva!=0x62cb09&&s.rva!=0x62c3a7&&s.rva!=0x62d931&&std::wstring(argv[3])==s.option)site=&s;
+        if(std::wstring(argv[3])==std::wstring(s.option)+L"-pair"){site=&s;paired=true;}
+        if((s.rva==0x62bd41||s.rva==0x62cb09)&&std::wstring(argv[3])==std::wstring(s.option)+L"-squad"){
+            site=&s;squad=true;
+        }
     }
     bool callFixture=argc==2&&std::wstring(argv[1])==L"--entry-self-test";
     bool entryZoom=callFixture||(argc==5&&std::wstring(argv[3])==L"--entry-zoom");
@@ -729,12 +1328,12 @@ int wmain(int argc,wchar_t** argv){
         base=reinterpret_cast<uintptr_t>(m.modBaseAddr);
         target=base+((renderFixture?reinterpret_cast<uintptr_t>(&fixtureSetTransform):reinterpret_cast<uintptr_t>(&fixtureUpdate))-reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));
     }else{
-        if(!follow&&argc!=3&&!(argc==4&&(probe||renderProbe))&&!(argc==5&&editZoom)&&!(argc==11&&preview)&&!(argc==10&&interactive)){std::cerr<<"Usage: camera_observe PID MODULE_BASE_DECIMAL\n";return 2;}
+        if(!site&&!follow&&argc!=3&&!(argc==4&&(probe||renderProbe))&&!(argc==5&&editZoom)&&!(argc==11&&preview)&&!(argc==10&&interactive)){std::cerr<<"Usage: camera_observe PID MODULE_BASE_DECIMAL\n";return 2;}
         wchar_t* end=nullptr;auto raw=wcstoul(argv[1],&end,10);if(!raw||*end)return 2;pid=raw;
         base=wcstoull(argv[2],&end,10);if(!base||*end||base>UINTPTR_MAX-0xb15418)return 2;
-        target=base+(renderProbe?0x261bd0:0x2d0df0);
+        target=base+(site?site->rva:renderProbe?0x261bd0:0x2d0df0);
     }
-    Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|PROCESS_VM_READ|(preview?PROCESS_VM_WRITE|PROCESS_VM_OPERATION|PROCESS_QUERY_INFORMATION:0),FALSE,pid));
+    Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|PROCESS_VM_READ|((preview||trial)?PROCESS_VM_WRITE|PROCESS_VM_OPERATION|PROCESS_QUERY_INFORMATION:0),FALSE,pid));
     if(!process.h){std::cerr<<"Fixture/target process open failed "<<GetLastError()<<"\n";return 1;}
     if(!fixture){
         wchar_t path[32768]{};DWORD n=32768;
@@ -747,14 +1346,46 @@ int wmain(int argc,wchar_t** argv){
         const std::array<unsigned char,14> expected{0x48,0x8b,0xc4,0x53,0x57,0x41,0x56,0x48,0x81,0xec,0xc0,0,0,0};
         std::array<unsigned char,14> actual{};
         const std::array<unsigned char,14> renderEntry{0x8b,0x02,0x89,0x41,0x10,0x8b,0x42,0x04,0x89,0x41,0x14,0x8b,0x42,0x08};
-        if(!read(process.h,target,actual)||actual!=(renderProbe?renderEntry:expected)){std::cerr<<"Camera function identity mismatch.\n";return 2;}
+        if(!read(process.h,target,actual)||actual!=(site?site->bytes:renderProbe?renderEntry:expected)){std::cerr<<"Probe instruction identity mismatch.\n";return 2;}
         if(renderProbe){
+            if(followPad){
+                target=base+0x261bd0;
+                if(!read(process.h,target,actual)||actual!=renderEntry)return 2;
+            }
             const std::array<unsigned char,5> renderCall{0xe8,0x62,0x17,0xf9,0xff};
             std::array<unsigned char,5> actualCall{};
             if(!read(process.h,base+0x2d0469,actualCall)||actualCall!=renderCall){std::cerr<<"Render call identity mismatch.\n";return 2;}
         }
     }
+    if(keypad&&!panelSoldier){
+        std::cout<<"Focus FoC and tap numpad 8 to start within 60 seconds. No debugger attached yet.\n"<<std::flush;
+        bool neutral=false,pressed=false,triggered=false;
+        const auto deadline=GetTickCount64()+60000;
+        while(!interrupted&&GetTickCount64()<deadline){
+            DWORD focus{};
+            GetWindowThreadProcessId(GetForegroundWindow(),&focus);
+            int keys=padKeys();
+            if(focus!=pid){neutral=false;pressed=false;}
+            else if(!keys){
+                if(pressed){triggered=true;break;}
+                neutral=true;
+            }else if(neutral&&keys==1)pressed=true;
+            Sleep(15);
+        }
+        if(!triggered){std::cerr<<"No start tap detected.\n";return 3;}
+    }
     Observer observer(pid,process.h,base,target,fixture);
+    if(site)observer.configureFormationProbe();
+    if(trial)observer.configureTrial(keypad,walking,extended,hold);
+    if(paired&&!observer.bindPair(panelSoldier?argv[4]:nullptr))return 2;
+    if(squad&&!observer.bindSquad())return 2;
+    if(site&&site->rva==0x62cb09){
+        std::array<float,5> tuning{};
+        if(!read(process.h,base+0xa4430c,tuning))return 2;
+        std::cout<<"Tuning 0xA4430C";
+        for(float value:tuning)std::cout<<" "<<value;
+        std::cout<<"\n";
+    }
     if(interactive){if(!observer.configureInteractive(desired,params)){std::cerr<<"Interactive mode requires a control pipe.\n";return 2;}if((follow||followFixture)&&!observer.configureFollow(settings))return 2;}
     else if(preview)observer.configurePreview(desired,static_cast<unsigned>(params[6]*1000));
     else if(renderProbe)observer.configureRender();
@@ -776,7 +1407,12 @@ int wmain(int argc,wchar_t** argv){
         }
         observer.configureZoom(call,fixture?0:base+0x2d043d,zoom);
     }
-    int result=observer.run(fixture?1500:preview?20000+static_cast<unsigned>(params[6]*1000):entryZoom?20000:5000);
+    if(followPad)observer.dualSites(base+site->rva);
+    if(previewFixture&&(!interactiveFixture||soldierFixture))observer.dualSites(base+reinterpret_cast<uintptr_t>(&fixtureUpdate)-reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));
+    if(panelSoldier||soldierFixture){
+        if(!observer.startSoldierSession())return 2;
+    }
+    int result=observer.run(extended?45000:followPad?41000:fixture?1500:preview?20000+static_cast<unsigned>(params[6]*1000):entryZoom?20000:squad||(paired&&site->rva!=0x62c268)?15000:5000);
     if(!result&&probe){
         DWORD tid=observer.activeThread();
         if(!tid){std::cerr<<"No unique active controller thread. No callback installed.\n";result=3;}

@@ -18,7 +18,13 @@
 <div class="buttons"><button id="applyZoom" class="primary" disabled>Apply zoom</button><button id="copyZoom">Use current target</button><button id="testZoom">Test fixture</button></div>
 <p id="controlHint">One native engine call per Apply. A brief debugger attach can cause stutter. Use only in offline land battles. After applying, return to FoC so camera updates continue. Keep the panel open until cleanup completes.</p>
 <p>Direct capture can run while native control is active.</p></article>
-<article><div class="row"><h2>Follow soldier</h2><small id="followId">WAITING FOR CAPTURE</small></div>
+<article><div class="row"><h2>Soldier control</h2><small id="followId">WAITING FOR CAPTURE</small></div>
+<p>Select one stationary friendly Stormtrooper squad in an offline land battle. Enter control, then switch back to FoC with Num Lock on.</p>
+<div class="buttons"><button id="enterSoldier" class="primary" disabled>Enter soldier control</button><button id="exitSoldier" disabled>Exit soldier control</button></div>
+<output id="soldierStatus" aria-live="polite">Waiting for a squad</output>
+<p><b>8 / 4 / 5 / 6</b> Move up, left, down, right on the numpad. Release to hold within 72 units. <b>Numpad 0</b> returns to formation. <b>F8</b> exits. Switching away releases the hold.</p>
+</article>
+<article><h2>Follow soldier</h2>
 <p>Select a friendly Stormtrooper squad in FoC. The camera follows one member until you deselect it or stop following.</p>
 <form id="orbit"><fieldset id="orbitFields">
 <label for="topDown">Top-down view<input id="topDown" type="checkbox"></label>

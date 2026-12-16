@@ -51,6 +51,8 @@ $('orbit').oninput=()=>{
    orbitTimer=setTimeout(()=>command('follow/settings',{orbit:orbitValues()}),75);
 };
 $('startFollow').onclick=()=>command('follow/start',{orbit:orbitValues()});
+$('enterSoldier').onclick=()=>command('soldier/start',{id:selection});
+$('exitSoldier').onclick=()=>command('soldier/stop');
 $('stopFollow').onclick=()=>{clearTimeout(orbitTimer);command('free-camera/stop')};
 $('previewInput').onclick=()=>command('follow/input',{enabled:!lastControl?.inputPreview,layout:document.getElementById('inputLayout').value});
 function movementStatus(state){
@@ -77,6 +79,12 @@ function controlButtons(){
  $('previewInput').disabled=!controlConnected||!following||!lastControl?.ready||!!lastControl?.stopping;
  const blocked=controlBusy||!controlConnected||(busy&&!(meta?.status==='Recording'&&['controller','stream'].includes(meta.mode)));
  const stopping=!!lastControl?.stopping;
+ const controlling=controlBusy&&lastControl?.kind==='soldier';
+ $('enterSoldier').disabled=blocked||!desktop||!/^\d+$/.test(selection)||meta?.mode!=='controller'||meta?.status!=='Recording';
+ $('exitSoldier').disabled=!controlConnected||!controlling||stopping;
+ put('soldierStatus',!controlConnected?'Disconnected':!desktop?'Open the desktop panel for live control':
+   controlling||lastControl?.kind==='soldier'&&lastControl.phase==='failed'?lastControl.message:
+   controlBusy?'Stop the active camera first':$('enterSoldier').disabled?'Waiting for a squad':'Ready to enter');
  $('orbitFields').disabled=controlBusy&&(!following||!lastControl?.ready||stopping);
  $('startFollow').disabled=blocked||!desktop||!/^\d+$/.test(selection)||!$('orbit').checkValidity();
  $('stopFollow').disabled=!controlConnected||!following||stopping;
@@ -182,7 +190,7 @@ reference();calibration();window.onresize=()=>{draw();calibration()};
 $('seek').oninput=()=>{clearInterval(timer);preview(val('seek'))};
 $('replay').onclick=()=>{reference();let i=0;preview(i);timer=setInterval(()=>{preview(++i);if(i===29)clearInterval(timer)},350)};
 async function command(action,data={}){
- try{const r=await fetch('/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});if(!r.ok)throw Error(await r.text())}catch(e){if(action.startsWith('follow/'))put('followHint',e.message);else if(action.startsWith('zoom')||action.startsWith('preview')||action.startsWith('free-camera')){put(action.startsWith('preview')||action.startsWith('free-camera')?'poseHint':'controlHint',e.message);log('[control request error] '+e.message)}else put('hint',e.message)}
+ try{const r=await fetch('/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});if(!r.ok)throw Error(await r.text())}catch(e){if(action.startsWith('soldier/'))put('soldierStatus',e.message);else if(action.startsWith('follow/'))put('followHint',e.message);else if(action.startsWith('zoom')||action.startsWith('preview')||action.startsWith('free-camera')){put(action.startsWith('preview')||action.startsWith('free-camera')?'poseHint':'controlHint',e.message);log('[control request error] '+e.message)}else put('hint',e.message)}
 }
 for(const mode of ['controller','stream','heading','fixture','pose-fixture'])$(mode).onclick=()=>{if($('settings').reportValidity())command('start',{mode,...settings()})};
 $('next').onclick=()=>{$('next').hidden=true;command('next')};$('stop').onclick=()=>command('stop');

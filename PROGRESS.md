@@ -4,11 +4,118 @@ Checkpoint: 15 December 2026. Read [AGENTS.md](AGENTS.md) for build and test ins
 
 ## Where to resume
 
+**Desktop soldier control awaits a live trial.** The native build and all
+25 tests passed, including camera restoration on STOP and pipe loss.
+The panel reported selection 40174. Control was left off.
+
+### Next live check
+
+1. Follow the [panel procedure](README.md#control-a-soldier) in an offline skirmish.
+2. Walk diagonally, release for five seconds, then resume in a different direction after 30 seconds of control. Check that the soldier starts from the held position and teammates stay still.
+3. Release again and press numpad 0. Measure the distance back to the original slot.
+4. Walk and hold again, switch away from FoC and verify that the hold clears. Return with keys released, then press F8 and verify the RTS camera resumes.
+
+The panel removes the timed trial's input deadline. The 72-unit radius still applies.
+
+### Earlier trials
+
+**Hold and recall verified in live telemetry.** [TrialHold](docs/movement.md#hold-and-recall)
+held 40174 twice after release. Numpad 0 returned it both times. All eight
+teammates stayed stationary.
+
+**Extended trial verified in telemetry.** [72-unit steering](docs/movement.md#extended-steering-trial)
+reached the cap diagonally and changed direction without key release.
+All eight other soldiers stayed still. State 41 briefly interrupted state
+42 during steering. The final neutral error was 0.06 units. Camera restored.
+The radius remains bounded. Next examine steering near the boundary.
+
+**Bounded walking verified in live telemetry.** [TrialWalk](docs/movement.md#continuous-walking-trial)
+carried 40174 through the old 12-unit boundary to about 36 units in three
+directions. All eight teammates held position. Release returned the soldier
+to its slot and the RTS camera resumed. Unlimited walking remains untested.
+
+**User confirmed visible independent movement** within the squad footprint
+with [third-person follow and 12-unit numpad control](docs/movement.md#third-person-numpad-trial).
+Soldier 82151 moved right and left and returned after release. An enemy
+attacked during the test. The second run detached before confirming normal
+camera resumption. Recheck early release in a quiet skirmish. Movement
+outside the squad footprint and continuous walking remain unverified.
+After restart soldier 40174 repeated both directions and the full timed
+trial confirmed RTS camera restoration with zero mismatches.
+
+**Numpad movement verified live.** [TrialNumpad](docs/movement.md#numpad-trial)
+moved 82131 in all four directions on team 82133. The team center and
+82130 stayed still. The timer released the last held direction. Next test
+rotated camera bearings and diagonals. Follow integration and movement
+beyond the six-unit radius remain open.
+
+**Live milestone achieved.** [Six-unit trial](docs/movement.md#six-unit-live-trial)
+on team 82800 moved soldier 82798 independently and returned it to about
+0.10 units from the neutral destination. Team center and sibling 82797 held
+still. Recovery states 41 and 42 occurred both ways. Next test repeatability
+with other headings before connecting held input. Earlier preview-only
+statements below describe pre-trial work. Normal panel preview stays read-only.
+
+The [whole squad probes](docs/movement.md#whole-squad-observations) covered
+all nine selected soldiers. Peak error was 3.52 for 82126. None reached
+the four-unit threshold. Use recovery-squad and state-squad to investigate
+a stop with visible separation. No independent movement trial yet.
+
+[Recovery comparison](docs/movement.md#recovery-comparison-and-reassignment)
+confirmed a live threshold of 4. Neither selected soldier exceeded 2.08
+in 1314 valid comparisons. Both changed assigned slots in a separate
+state trace. Next target visible separation at a choke point. Independent
+recovery remains unverified and movement is preview only.
+
+The [state trace](docs/movement.md#state-speed-and-steering) confirmed
+member states 0 → 16 → 19 → 20 → 0 under a normal team order. Ghidra
+shows a separate four-unit recovery threshold for a stationary parent.
+Next verify recovery states 41/42 during natural displacement and compare
+speed and steering against measured local errors. No movement writes yet.
+
+The [synchronized position captures](docs/movement.md#reader-activity-during-sustained-travel)
+on team 82133 found 0x62D931 pair samples in 12/12 sustained travel intervals.
+A separate result-pair run had none in 17 travel intervals.
+
+Team 82133 completed a [long move and reversal](docs/movement.md#long-move-and-reversal-on-low-relief-terrain)
+with 40/40 valid independent selection samples. The position watch ran
+separately from result-pair. Simultaneous caller correlation remains open.
+
+The [retail formation trace](docs/movement.md#retail-formation-trace) now
+identifies the team Service path, Rows and Dartboard assignments, the extra
+Rows adjustment and an infantry desired-position reader. In one live land
+session all 7,368 reader hits and 45 Dartboard writer hits ran on thread 3612.
+Later paired probes matched the Rows writer and reader on thread 3612 for
+two squads across a map restart. Team 40176 reversed along Y and both
+members reached the Rows assignment twice. The extra X correction only
+matched other locomotors. See [paired capture](docs/movement.md#paired-capture-across-a-map-restart).
+The [result probe](docs/movement.md#desired-position-returns) found 156
+successful samples at return 0x62BCBE on team 41653, all close to the
+assigned destination. Next correlate independent position samples with
+the inlined reader at 0x62D931 during sustained travel. Exclusive
+ownership and assignment generation remain open. Movement remains preview only.
+
 **Next experiment: can one selected infantry member temporarily change its formation slot while the rest of its squad keeps its orders?** No movement command has been sent by this prototype. The current preview computes destinations and records observations. The gameplay goal is temporary third-person control of an existing friendly soldier, with the RTS battle running throughout.
+
+The disposable offset lease policy is now implemented in
+`native/formation_offset.hpp` and exercised by `native/formation_offset_test.cpp`
+during the x64 build. It covers bounded nonaccumulating input, reversal,
+cancellation, stale identity, death and reassignment, including same-value
+reassignment using a synthetic generation. This is fixture evidence only:
+retail assignment generation and the owning simulation update remain unknown.
+The observer and panel still issue no movement writes. See the fixture section
+of [movement research](docs/movement.md) for the next read-only experiment.
+
+Validation: native build and self-tests passed with
+`-OutputRoot .\build\offset-validation`, including 26 offset scenarios.
+`npm test` passed 23 tests with zero skips using the existing default-directory
+native binaries. The initial default build could not replace `camera_watch.exe`
+(linker LNK1104); the running process was left alone. No live movement trial
+was performed.
 
 1. Start with [movement research](docs/movement.md), then inspect native/movement.hpp, Observer::reportIntent in native/camera_observe.cpp and src/movement-report.mjs.
 2. Trace when the engine assigns or overwrites BaseOffset and which simulation thread owns it. Check the team reformation and pathfinding cases. The camera callback alone does not establish a valid movement update point.
-3. First simulate a bounded offset and restoration in a disposable fixture. Test idle, key release, reversing the squad, loss of focus, loss of selection, reassignment, death and disconnect. Revalidate identity before any restoration. Never restore a stale address or overwrite a slot that FoC has reassigned.
+3. Extend the disposable offset fixture with engine-derived update and reassignment semantics once known. Input reversal is covered; squad reversal remains a live research case. Revalidate identity before any restoration. Never restore a stale address or overwrite a slot that FoC has reassigned.
 4. For a future opt-in offline trial, measure the member, team center and at least one sibling before, during and after the change. Success requires visible independent movement, no unintended team order, and return to formation. Keep the existing diagnostic preview available.
 5. Defer AI handoff, input isolation and the Battlefront adapter until those observations are reliable. A formation offset alone might only allow movement near the squad.
 

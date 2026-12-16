@@ -1,5 +1,8 @@
+param([string]$OutputRoot = '')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+if (-not $OutputRoot) { $OutputRoot = Join-Path $root 'build\native' }
+$OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 if (-not (Test-Path -LiteralPath $vswhere)) { throw 'Visual Studio Installer not found.' }
 $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -7,7 +10,7 @@ if (-not $vs) { throw 'Install Visual Studio C++ x86/x64 Build Tools and the Win
 $dev = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
 $source = Join-Path $root 'native\probe.cpp'
 foreach ($arch in @('x86','x64')) {
-    $out = Join-Path $root "build\native\$arch"
+    $out = Join-Path $OutputRoot $arch
     New-Item -ItemType Directory -Force -Path $out | Out-Null
     Push-Location $out
     try {
@@ -19,6 +22,12 @@ foreach ($arch in @('x86','x64')) {
         & .\probe.exe --cross-process-test
         if ($LASTEXITCODE -ne 0) { throw "Native $arch cross-process test failed." }
         if ($arch -eq 'x64') {
+            $offsetSource = Join-Path $root 'native\formation_offset_test.cpp'
+            $offsetCommand = 'call "' + $dev + '" -arch=x64 -host_arch=x64 && cl /nologo /std:c++17 /EHsc /W4 /O2 /Fe:formation_offset_test.exe "' + $offsetSource + '"'
+            & cmd.exe /d /c $offsetCommand
+            if ($LASTEXITCODE -ne 0) { throw 'Formation offset fixture build failed.' }
+            & .\formation_offset_test.exe
+            if ($LASTEXITCODE -ne 0) { throw 'Formation offset fixture failed.' }
             $cameraSource = Join-Path $root 'native\camera_scan.cpp'
             $cameraCommand = 'call "' + $dev + '" -arch=x64 -host_arch=x64 && cl /nologo /std:c++17 /EHsc /W4 /O2 /Fe:camera_scan_steps.exe "' + $cameraSource + '"'
             & cmd.exe /d /c $cameraCommand

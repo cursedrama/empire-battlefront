@@ -34,6 +34,18 @@ test('desktop panel enables follow on a selection event and stop during follow',
  send({selection:'40165'});
  assert.equal(start.disabled,false);
  assert.equal(stop.disabled,true);
+ const enter=getElementById('enterSoldier'),exit=getElementById('exitSoldier');
+ assert.equal(enter.disabled,false);
+ send({control:{kind:'soldier',phase:'running',soldier:'40165',ready:true}});
+ assert.equal(enter.disabled,true);
+ assert.equal(exit.disabled,false);
+ assert.equal(start.disabled,true);
+ send({selection:'empty'});
+ assert.equal(exit.disabled,false);
+ send({control:{kind:'soldier',phase:'running',stopping:true}});
+ assert.equal(exit.disabled,true);
+ send({control:{kind:'soldier',phase:'success'},selection:'40165'});
+ assert.equal(enter.disabled,false);
  send({control:{kind:'follow',phase:'running',ready:true,soldier:'40165'}});
  assert.equal(start.disabled,true);
  assert.equal(stop.disabled,false);
