@@ -80,7 +80,32 @@ int crossProcessTest() {
     return 0;
 }
 
-int inspect(DWORD pid) {
+// Gametoast/swbf2decomp GameLoop.cpp. RVAs checked against the pinned Steam image.
+int guestStatus(HANDLE process, uintptr_t paused, uintptr_t cameras, bool fixture) {
+    BYTE sample = 0;
+    DWORD views = 1;
+    const auto start = GetTickCount64();
+    for (unsigned i = 0; i < (fixture ? 20u : 600u); ++i) {
+        if (fixture) sample = (i >= 5 && i < 15) ? 1 : 0;
+        BYTE flag{};
+        DWORD count{};
+        if (!readExact(process, fixture ? reinterpret_cast<uintptr_t>(&sample) : paused, flag) ||
+            !readExact(process, fixture ? reinterpret_cast<uintptr_t>(&views) : cameras, count) ||
+            flag > 1 || count != 1) {
+            std::wcerr << L"BF2 status unavailable or unexpected local view count\n";
+            return 3;
+        }
+        std::wcout << L"@bf2 " << i << L" " << GetTickCount64() - start
+                   << L" " << unsigned(flag) << L" " << count << std::endl;
+        if (!std::wcout) return 4;
+        Sleep(50);
+    }
+    return 0;
+}
+
+#include "bf2_player.inc"
+
+int inspect(DWORD pid, bool guest, bool player) {
     Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, pid));
     if (!process.valid()) return fail(L"OpenProcess read-only");
     wchar_t path[32768] = {};
@@ -115,6 +140,17 @@ int inspect(DWORD pid) {
         !readExact(process.value, base + dos.e_lfanew, signature) || signature != IMAGE_NT_SIGNATURE ||
         !readExact(process.value, base + dos.e_lfanew + sizeof(signature), header) || header.Machine != machine)
         return fail(L"Read-only PE header validation failed");
+    if (guest) {
+        if constexpr (sizeof(void*) != 4) return 2;
+        if (machine != IMAGE_FILE_MACHINE_I386 ||
+            _wcsicmp(name, L"BattlefrontII.exe") || entry.modBaseSize <= 0x1a5605e ||
+            base > UINTPTR_MAX - entry.modBaseSize) return 2;
+        if (player) {
+            if (entry.modBaseSize < 0x1ba3d5c) return 2;
+            return bf2::watch(process.value, static_cast<DWORD>(base));
+        }
+        return guestStatus(process.value, base + 0x1a5605e, base + 0x3e668c, false);
+    }
     std::wcout << L"pid=" << pid << L"\nimage=" << path << L"\narchitecture="
         << (machine == IMAGE_FILE_MACHINE_I386 ? L"x86" : L"x64")
         << L"\nmodule_base=0x" << std::hex << base << std::dec
@@ -124,14 +160,19 @@ int inspect(DWORD pid) {
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc == 2 && std::wcscmp(argv[1], L"--self-test") == 0) return selfTest();
+    if (argc == 2 && std::wcscmp(argv[1], L"--self-test") == 0)
+        return bf2::fixture() ? selfTest() : 1;
     if (argc == 2 && std::wcscmp(argv[1], L"--cross-process-test") == 0) return crossProcessTest();
     if (argc == 2 && std::wcscmp(argv[1], L"--fixture-child") == 0) return fixtureChild();
-    if (argc == 3 && std::wcscmp(argv[1], L"--inspect") == 0) {
+    if (argc == 2 && std::wcscmp(argv[1], L"--bf2-fixture") == 0)
+        return guestStatus(GetCurrentProcess(), 0, 0, true);
+    const bool player = argc == 3 && std::wcscmp(argv[1], L"--bf2-player") == 0;
+    const bool guest = player || (argc == 3 && std::wcscmp(argv[1], L"--bf2-status") == 0);
+    if (argc == 3 && (guest || std::wcscmp(argv[1], L"--inspect") == 0)) {
         wchar_t* end = nullptr;
         unsigned long pid = std::wcstoul(argv[2], &end, 10);
         if (!pid || !end || *end) return 2;
-        return inspect(static_cast<DWORD>(pid));
+        return inspect(static_cast<DWORD>(pid), guest, player);
     }
     std::wcerr << L"Usage: probe --self-test | --cross-process-test | --inspect PID\n"; return 2;
 }

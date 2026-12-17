@@ -6,9 +6,11 @@ The goal is to fight a real-time strategy battle in Empire at War, select an inf
 
 Inspired by [Minecraft Ring](https://github.com/siddoff/Minecraft-Ring), Empire Battlefront aims to connect the two original Windows game engines through a compatibility layer.
 
-> **16 December 2026** · [Third-person soldier control](#control-a-soldier) works in offline Forces of Corruption land battles. The next milestone is [read-only Battlefront II discovery](PROGRESS.md#where-to-resume). The two games are not connected yet.
+> **16 December 2026** · [Third-person soldier control](#control-a-soldier) works in offline Forces of Corruption land battles. The [unified telemetry dashboard](docs/battlefront-roadmap.md#unified-telemetry-dashboard) reads both games and previews ground alignment. Cross-engine control remains planned.
 
 ## What works today
+
+To launch [Fusion telemetry](docs/battlefront-roadmap.md#unified-telemetry-dashboard), start an offline FoC land battle and BF2 Instant Action, then double-click **Fusion-Dashboard.bat**. It uses built-in Windows PowerShell and the native build, detects both game folders and opens the dashboard in your browser. Keep the launcher window open.
 
 The current prototype runs alongside the original Forces of Corruption game. A local browser dashboard lets you inspect and control its camera during an offline land battle.
 
@@ -147,7 +149,7 @@ You can also edit the six pose values directly in the dashboard. The free camera
 | Verified in FoC | Track one Stormtrooper through movement and multi-selection, then release on deselection |
 | Verified in FoC | Follow a selected Stormtrooper with the third-person camera |
 | Verified in FoC | Rotate the camera with the direction of travel of a tracked Stormtrooper |
-| Next | Verify extended soldier control from the desktop panel |
+| In progress | [Fusion 1](docs/battlefront-roadmap.md) — observe FoC and BF2 together in offline play |
 | Planned | Investigate terrain clipping |
 | Planned | Develop the native Battlefront II (2005) adapter and calibrate both coordinate systems |
 | Planned | Transfer player control of one existing soldier while the RTS battle continues |

@@ -1,0 +1,32 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fusion · Empire Battlefront</title><link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b1016;color:#e7edf4;font:14px system-ui,sans-serif}main{max-width:1280px;margin:auto;padding:24px}
+header,.bar,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,.bar{justify-content:space-between}h1,h2,p{margin:0}h1{font-size:26px;letter-spacing:-.8px}h2{font-size:17px}small,.muted,p,label{color:#a2b2c5}small{font:bold 11px monospace;letter-spacing:1.5px}p{line-height:1.55}
+section{background:#121b25;border:1px solid #293745;border-radius:12px;padding:18px;min-width:0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:18px 0}
+#foc{--accent:#62d6ed}#bf2{--accent:#ffb867}section h2,.cyan{color:var(--accent,#62d6ed)}.gold{color:#ffb867}
+.status{font:12px monospace;color:#84e0b1}.off{color:#ffb867}
+dl{display:grid;grid-template-columns:auto 1fr;gap:9px 12px;margin:16px 0}dt{color:#a2b2c5}dd{margin:0;text-align:right;font:14px ui-monospace,Consolas,monospace}
+canvas{display:block;width:100%;height:166px;background:#0b121b;border-radius:7px;margin:10px 0}
+button,input{background:#1d2a39;border:1px solid #415365;color:inherit;padding:9px 13px;border-radius:6px;font:inherit}
+button{cursor:pointer}button:hover{border-color:white}button:disabled{opacity:.5;cursor:default}button.primary{background:#bdeaf1;color:#07151e;font-weight:600}
+input{width:105px;margin-left:6px}nav{margin:14px 0}#overlay{height:235px}#summary{font:14px monospace;margin:12px 0}
+@media(max-width:830px){main{padding:12px}.grid{grid-template-columns:1fr}dd{font-size:12px}}
+</style>
+<main>
+<header><div><small>EMPIRE BATTLEFRONT &nbsp; / &nbsp; READ ONLY</small><h1>Fusion telemetry</h1></div>
+<nav><span id="sync" class="muted">Connecting…</span><button id="save">Export JSON</button><button id="stop">Stop readers</button></nav></header>
+<div class="grid"><section id="foc"></section><section id="bf2"></section></div>
+<section>
+<div class="bar"><h2>Ground alignment</h2><small id="mode">UNSCALED PREVIEW</small></div>
+<p>Mark both starts, move each soldier along a corresponding straight path, then fit the endpoints. You can switch games between moves. Mark new starts to check the fit on another route.</p>
+<nav><button id="align">Align view headings</button><button id="walk">Walk estimate ×5.94</button><button id="anchor" class="primary">Mark starts</button><button id="fit">Fit endpoints</button>
+<label>FoC units per BF2 unit<input id="scale" type="number" min="0.000001" step="any" value="1"></label>
+<label>Rotation °<input id="angle" type="number" step="any" value="0"></label><button id="reset">Reset</button></nav>
+<p id="angles"></p><div id="summary"></div>
+<canvas id="overlay"></canvas>
+<div class="bar"><p><span class="cyan">━ FoC soldier</span> &nbsp; <span class="gold">━ Projected BF2 soldier</span></p><p id="grid"></p></div>
+<p>Relative displacement only. BF2 (−X, Z) maps to FoC (X, Y) before rotation. Height is excluded. A fit from different walks compares those walks only.</p>
+</section>
+</main><script type="module" src="/ui.mjs"></script></html>

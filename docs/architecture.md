@@ -25,16 +25,18 @@ Control plane: UTF-8 newline-delimited JSON, version 1, local named pipe. Use fi
 
 FoC observations suggest Z is vertical. The proposed bridge convention uses metres, Y-up, right-handed coordinates, radians. Calibrate scale, handedness, world origin and rotation empirically for each engine. No raw cross-engine positions before calibration.
 
-Rendering: Minecraft Ring demonstrates runtime collision proxies and depth compositing. First prove host/guest coordinate agreement in separate windows, then investigate geometry query and camera hooks. Candidate final architecture is host-rendered world plus guest player layer, aligned camera and depth-aware compositing. Native graphics API/device capabilities are not yet verified; no assumption of direct texture sharing. A fallback CPU transfer is a diagnostic, not a production renderer.
+**Approach B selected.** FoC renders the battlefield. BF2 supplies the animated player layer. Align the cameras, isolate the guest character and composite against host depth. Keep host-only rendering for the first playable milestone and as a fallback. Verify projection, depth conventions and transfer cost before choosing a graphics transport. Keep the host entity alive even when its visual representation is hidden.
 
 ## Milestones / gates
 
+See the [Battlefront II roadmap](battlefront-roadmap.md) for the guest experiments and acceptance criteria leading into gates 3–6.
+
 0. The mock coordinator tests role registration, lease ownership, sequence checks and disconnect release.
 1. The x86/x64 probes pass fixture tests. The pinned FoC build supports direct controller capture, native camera control and single-member tracking. See [native probes](native-probe.md) and [selection](selection-discovery.md).
-2. The panel records selection, pose and formation data. Live checks verified independent movement, camera-relative steering, member switching and RTS camera restoration. See [movement](movement.md). Live guest telemetry and host-to-guest synchronization remain open.
+2. The panel records selection, pose and formation data. Live checks verified independent movement, camera-relative steering, member switching and RTS camera restoration. See [movement](movement.md). Concurrent guest status and host pose capture passed. The BF2 player watcher separately verified soldier pose. BF2 camera and soldier telemetry passed a simultaneous infantry trial. Cross-engine synchronization remains open.
 3. Handoff: host grants one existing player-owned soldier, disables its AI, validates movement proposals and resumes AI on disconnect. Use a small original test scenario.
-4. Collision: host query service and guest collision proxy approximation; verify floor, wall, slope and scale. Maintain one canonical transform.
-5. Rendering: synchronize cameras; demonstrate separate layers, then correct depth ordering. Profile CPU/GPU and latency.
+4. Rendering (Fusion 5–6). Demonstrate separate layers and correct depth ordering. Profile CPU/GPU and latency.
+5. Collision (Fusion 7). Validate local proxies against host floor, wall, slope and scale. Maintain one canonical transform.
 6. Gameplay: proxy lifecycle, event deduplication, death/respawn and RTS command handback. Only then expand scenarios.
 
 ## Confirmed gameplay direction
@@ -46,8 +48,7 @@ Rendering: Minecraft Ring demonstrates runtime collision proxies and depth compo
 ## Open design decisions
 
 - Guest test scenario and cross-engine handoff controls. The FoC prototype uses F8 to enter or exit and F9 to switch members.
-- Native SDK/toolchain and supported build hashes.
-- Whether to render the guest's character layer or represent the controlled unit entirely through the host.
+- How to isolate the guest character layer and suppress the duplicate host model during compositing.
 - How to expose collision and camera data in each original engine.
 
 References: [Minecraft Ring](https://github.com/siddoff/Minecraft-Ring), [SWBF2O](https://github.com/adesas/swbf2o), [Empire at War Browser Edition](https://github.com/Glenn332/Empire-At-War-Browser-Edition). No upstream source code copied.

@@ -65,6 +65,8 @@ int controllerWatch(HANDLE h,uintptr_t base,bool stream=false){
     }
     if(!read(h,mode+0x330,cam)||!cam){std::cerr<<"Controller unavailable.\n";return 2;}
     const bool continuous=stream&&option(L"EB_CONTINUOUS",0,0,1)==1;
+    const bool fusion=stream&&option(L"EB_FUSION",0,0,1)==1;
+    SoldierTrack tracked{};
     const unsigned count=stream?static_cast<unsigned>(option(L"EB_FRAMES",600,20,12000)):400;
     const unsigned interval=stream?static_cast<unsigned>(option(L"EB_INTERVAL",50,20,250)):50;
     const auto start=GetTickCount64();
@@ -85,6 +87,17 @@ int controllerWatch(HANDLE h,uintptr_t base,bool stream=false){
         if(!read(h,base+0xb15418,current)||current!=mode||!read(h,mode,vt)||vt!=base+0x8673a0||
            !read(h,mode+0x330,controller)||controller!=cam){
             std::cerr<<"Mode or controller changed. Stopping.\n";return 3;
+        }
+        if(fusion){
+            SelectionRoot root{};
+            std::vector<SelectedObject> objects;
+            std::cout<<"@member "<<i<<" ";
+            if(!readSelection(h,base,root,objects))std::cout<<"unavailable";
+            else if(auto target=tracked.update(root,objects)){
+                std::cout<<target->id<<std::setprecision(9);
+                for(float v:target->position)std::cout<<" "<<v;
+            }else std::cout<<(objects.empty()?"empty":"no-match");
+            std::cout<<"\n";
         }
         if(read(h,cam,data)&&decodePose(data,p)){
             ++accepted;

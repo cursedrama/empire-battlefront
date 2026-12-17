@@ -2,6 +2,7 @@ node_modules/
 build/
 runtime/
 *.local.json
+*.local.jsonl
 *.dll
 *.exe
 *.pdb

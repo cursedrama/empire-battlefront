@@ -4,10 +4,14 @@ Checkpoint: 16 December 2026. Read [AGENTS.md](AGENTS.md) for build and test ins
 
 ## Where to resume
 
-**Next milestone — Battlefront II Classic (2005) discovery.** Preserve the
-verified FoC desktop controls as the regression baseline. Start with one
-original offline single-player session in the 32-bit game. The x86 fixture
-passed. Live guest inspection and cross-engine gameplay remain unverified.
+The [unified dashboard](docs/battlefront-roadmap.md#unified-telemetry-dashboard) streams both engines. BF2 restart reacquisition passed in the current session. Check the provisional speed ratio with a selected FoC member and validate a second independent path. Both native builds and all 32 tests passed.
+
+**Fusion 1 — concurrent read-only telemetry verified on 16 December 2026.** Approach B is selected. Both pinned processes passed live path, hash, architecture and module checks. Two captures in the same session returned 600 valid samples per game each. BF2 reported one local view throughout. See [live observations](docs/battlefront-roadmap.md#live-observations).
+
+The [BF2 player probe](docs/bf2-player.md) tracked one local character through two unit gaps and reacquisitions across 1,200 live samples. Both native builds and all 28 tests passed with zero skips. The [soldier transform trial](docs/bf2-player.md#soldier-world-pose-16-december-2026) verified native position and body orientation on 484 owned frames. The [active camera trial](docs/bf2-player.md#active-camera-16-december-2026) returned position, yaw, pitch and both FOV angles alongside the soldier for all 1,200 samples. Next verify independent camera validity and soldier reacquisition across redeployment. Repeat after a full restart. Record foreground changes and a moving squad to test background simulation. Preserve the verified FoC desktop controls. No cross-engine movement has been attempted.
+
+The [Battlefront II roadmap](docs/battlefront-roadmap.md) breaks discovery,
+replay and the first live handoff into testable milestones. Start at B0.
 
 1. Build both architectures and run the tests in [AGENTS.md](AGENTS.md).
    Run the [read-only bf2 probe](docs/native-probe.md) against the supported
