@@ -1,0 +1,69 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fusion 2 · Ground replay</title>
+<style>
+body{margin:0;background:#0a1018;color:#edf3f9;font:15px system-ui}main{max-width:980px;margin:4vh auto;padding:0 20px}
+small{letter-spacing:2px;color:#9aaebe}h1{margin:5px 0 16px;font-size:28px}header,nav,footer{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+header{justify-content:space-between}section{padding:16px;border:1px solid #304154;background:#111c28;border-radius:14px}
+article{flex:1;min-width:125px;color:#a8bbcd}b{display:block;color:white;font:22px monospace;margin-top:6px}
+canvas{display:block;width:100%;height:min(45vh,440px);background:#080f16;border-radius:10px;margin:16px 0}
+button{border:0;background:#c3e9ee;color:#10202d;font:bold 14px system-ui;padding:9px 19px;border-radius:6px;cursor:pointer}
+input{flex:1;accent-color:#a0deef}output{font:14px monospace}p,footer{color:#acbed0;line-height:1.55}
+</style>
+<main><header><div><small>FUSION 2 / OFFLINE REPLAY</small><h1>Independent movement check</h1></div><output id="fit"></output></header>
+<section><nav id="metrics"></nav><canvas></canvas>
+<nav><button id="play">Play</button><input id="time" aria-label="Elapsed time" type="range" min="0" step="1"><output id="stamp"></output></nav>
+<p><span style="color:#62d6ed">● FoC member</span> &nbsp; <span style="color:#ffb867">● BF2 projection</span> &nbsp; ◌ 72 units from start</p>
+<output id="position"></output></section>
+<p>Each walk starts at its own time zero. Both traces use FoC ground units. The ring is a distance reference around the starting position. The moving formation slot is unavailable. The metrics use the forward check only. Any later reversal is shown separately.</p></main>
+<script>
+const r=/*CAPTURE*/, $=id=>document.getElementById(id),fmt=x=>x.toFixed(2);
+$('fit').textContent='Scale ×'+r.scale.toFixed(3)+'   Rotation '+fmt(r.rotation)+'°';
+for(const [label,value] of [['FoC speed',fmt(r.hostSpeed)],['Projected speed',fmt(r.projectedSpeed)],['Speed error',fmt(r.speedErrorPct)+'%'],['Heading error',fmt(r.headingErrorDeg)+'°']]){
+  const el=document.createElement('article');el.textContent=label;
+  el.appendChild(document.createElement('b')).textContent=value;$('metrics').append(el);
+}
+const slider=$('time'),canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');
+const end=Math.max(r.host.at(-1).ms,r.projected.at(-1).ms);
+slider.max=end;slider.value=r.duration;
+const paths=[r.host,r.projected],colors=['#62d6ed','#ffb867'];
+const all=paths.flat().map(p=>p.xy);
+const bounds=[0,1].map(i=>[Math.min(-72,...all.map(p=>p[i])),Math.max(72,...all.map(p=>p[i]))]);
+function draw(){
+ const t=+slider.value,w=canvas.clientWidth,h=canvas.clientHeight,d=devicePixelRatio;
+ canvas.width=w*d;canvas.height=h*d;ctx.scale(d,d);
+ const k=Math.min(...bounds.map(([a,b],i)=>((i?h:w)-44)/(b-a)));
+ const [cx,cy]=bounds.map(([a,b])=>(a+b)/2);
+ ctx.translate(w/2-k*cx,h/2+k*cy);
+ ctx.strokeStyle='#1d3041';
+ const step=10**Math.floor(Math.log10(100/k))*k;
+ for(let i=-Math.ceil((w+h)/step);i<=(w+h)/step;i++){
+   ctx.beginPath();ctx.moveTo(i*step,-h);ctx.lineTo(i*step,h);ctx.moveTo(-w,i*step);ctx.lineTo(w,i*step);ctx.stroke();
+ }
+ ctx.setLineDash([4,5]);ctx.strokeStyle='#708195';ctx.beginPath();ctx.arc(0,0,k*72,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);
+ const points=paths.map((path,i)=>{
+   ctx.strokeStyle=ctx.fillStyle=colors[i];ctx.lineWidth=3;ctx.beginPath();let p=path[0];
+   for(const row of path){
+     if(row.ms>t){
+       const fraction=(t-p.ms)/(row.ms-p.ms);
+       p={xy:p.xy.map((x,j)=>x+fraction*(row.xy[j]-x))};
+       ctx.lineTo(k*p.xy[0],-k*p.xy[1]);break;
+     }
+     p=row;ctx.lineTo(k*p.xy[0],-k*p.xy[1]);
+   }
+   ctx.stroke();ctx.beginPath();ctx.arc(k*p.xy[0],-k*p.xy[1],5,0,Math.PI*2);ctx.fill();return p.xy;
+ });
+ const xy=points[1].map((x,i)=>x+r.anchor[i]);
+ $('position').textContent='Projected FoC XY  '+xy.map(fmt).join(', ')+'   ·   Gap '+fmt(Math.hypot(...points[1].map((x,i)=>x-points[0][i])))+' units';
+ $('stamp').textContent=fmt(t/1000)+' s  /  '+fmt(end/1000)+' s';
+}
+let token;
+function pause(){cancelAnimationFrame(token);token=null;$('play').textContent='Play'}
+$('play').onclick=()=>{
+ if(token)return pause();
+ const start=performance.now()-(+slider.value===end?0:+slider.value);
+ $('play').textContent='Pause';
+ function tick(now){slider.value=now-start;draw();if(+slider.value>=end)pause();else token=requestAnimationFrame(tick)}
+ token=requestAnimationFrame(tick);
+};
+slider.oninput=()=>{pause();draw()};window.onresize=draw;draw();
+</script></html>

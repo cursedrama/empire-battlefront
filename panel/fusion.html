@@ -21,12 +21,12 @@ input{width:105px;margin-left:6px}nav{margin:14px 0}#overlay{height:235px}#summa
 <section>
 <div class="bar"><h2>Ground alignment</h2><small id="mode">UNSCALED PREVIEW</small></div>
 <p>Mark both starts, move each soldier along a corresponding straight path, then fit the endpoints. You can switch games between moves. Mark new starts to check the fit on another route.</p>
-<nav><button id="align">Align view headings</button><button id="walk">Walk estimate ×5.94</button><button id="anchor" class="primary">Mark starts</button><button id="fit">Fit endpoints</button>
+<nav><button id="align">Align view headings</button><button id="rts">RTS walk ×5.25</button><button id="walk">Manual walk ×5.94</button><button id="anchor" class="primary">Mark starts</button><button id="fit">Fit endpoints</button>
 <label>FoC units per BF2 unit<input id="scale" type="number" min="0.000001" step="any" value="1"></label>
 <label>Rotation °<input id="angle" type="number" step="any" value="0"></label><button id="reset">Reset</button></nav>
 <p id="angles"></p><div id="summary"></div>
-<canvas id="overlay"></canvas>
-<div class="bar"><p><span class="cyan">━ FoC soldier</span> &nbsp; <span class="gold">━ Projected BF2 soldier</span></p><p id="grid"></p></div>
+<p id="world"></p><canvas id="overlay"></canvas>
+<div class="bar"><p><span class="cyan">━ FoC soldier</span> &nbsp; <span class="gold">━ Projected BF2 soldier</span> &nbsp; <span style="color:#92e3b5">━ Correction to radius</span></p><p id="grid"></p></div>
 <p>Relative displacement only. BF2 (−X, Z) maps to FoC (X, Y) before rotation. Height is excluded. A fit from different walks compares those walks only.</p>
 </section>
 </main><script type="module" src="/ui.mjs"></script></html>

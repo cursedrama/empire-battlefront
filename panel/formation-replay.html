@@ -1,0 +1,66 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fusion 2 · Formation turn</title>
+<style>
+body{margin:0;background:#0a1018;color:#edf3f9;font:15px system-ui}main{max-width:980px;margin:4vh auto;padding:0 20px}
+small{letter-spacing:2px;color:#9aaebe}h1{margin:5px 0 16px;font-size:28px}header,nav,footer{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+header{justify-content:space-between}section{padding:16px;border:1px solid #304154;background:#111c28;border-radius:14px}
+article{flex:1;min-width:125px;color:#a8bbcd}b{display:block;color:white;font:22px monospace;margin-top:6px}
+canvas{display:block;width:100%;height:min(45vh,440px);background:#080f16;border-radius:10px;margin:16px 0}
+button{border:0;background:#c3e9ee;color:#10202d;font:bold 14px system-ui;padding:9px 19px;border-radius:6px;cursor:pointer}
+input{flex:1;accent-color:#a0deef}output{font:14px monospace}p,footer{color:#acbed0;line-height:1.55}
+</style>
+<main><small>FUSION 2 / READ-ONLY REPLAY</small><h1>Following the formation slot</h1>
+<section><nav>
+<article>Soldier to slot<b id="actual"></b></article><article>BF2 target to slot<b id="distance"></b></article>
+<article>Outside radius<b id="correction"></b></article></nav>
+<canvas></canvas>
+<nav><button id="play">Play</button><button id="peak">Peak separation</button><input id="time" aria-label="Replay time" type="range" min="0" step="1"><output id="clock"></output></nav>
+<p><span style="color:#62d6ed">● FoC soldier</span> &nbsp; <span style="color:#bdafef">◇ Assigned slot</span> &nbsp; <span style="color:#ffb867">● BF2 target</span> &nbsp; <span style="color:#92e3b5">● Bounded preview</span></p>
+<output id="info"></output></section>
+<p>The dashed circle follows the slot at a radius of 72 FoC units. Green shows the nearest point inside that circle. It is a geometric preview. Collision, AI orders and terrain can change which positions are reachable.</p>
+</main><script>
+const {frames,peak}=/*FRAMES*/, $=id=>document.getElementById(id);
+const slider=$('time'),canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');
+const end=frames.at(-1).ms;slider.max=end;slider.value=peak;
+const bounds=[0,1].map(i=>{
+ const values=frames.flatMap(r=>[r.member[i],r.slot[i]-72,r.slot[i]+72,r.target[i]]);
+ return [Math.min(...values),Math.max(...values)];
+});
+function draw(){
+ const r=frames.findLast(f=>f.ms<=+slider.value);
+ const w=canvas.clientWidth,h=canvas.clientHeight,d=devicePixelRatio;
+ canvas.width=w*d;canvas.height=h*d;ctx.scale(d,d);
+ const k=Math.min(...bounds.map(([a,b],i)=>((i?h:w)-36)/(b-a)));
+ const [cx,cy]=bounds.map(([a,b])=>(a+b)/2);
+ const xy=p=>[w/2+(p[0]-cx)*k,h/2-(p[1]-cy)*k];
+ function line(points,color,width=2){
+  ctx.lineWidth=width;ctx.strokeStyle=color;ctx.beginPath();
+  for(const p of points)ctx.lineTo(...xy(p));ctx.stroke();
+ }
+ const history=frames.filter(f=>f.ms<=r.ms);
+ line(frames.map(f=>f.member),'#263649',4);
+ line(history.map(f=>f.member),'#62d6ed',3);
+ line(history.map(f=>f.slot),'#bdafef',1);
+ line([r.target,r.bounded],'#92e3b5');
+ ctx.beginPath();ctx.setLineDash([5,5]);ctx.strokeStyle='#bdafef';ctx.arc(...xy(r.slot),k*72,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);
+ for(const [name,color] of [['target','#ffb867'],['bounded','#92e3b5'],['member','#62d6ed'],['slot','#bdafef']]){
+  ctx.fillStyle=ctx.strokeStyle=color;ctx.beginPath();
+  if(name==='slot'){const [x,y]=xy(r.slot);ctx.moveTo(x-8,y);ctx.lineTo(x,y-8);ctx.lineTo(x+8,y);ctx.lineTo(x,y+8);ctx.closePath();ctx.stroke()}
+  else{ctx.arc(...xy(r[name]),name==='target'?7:4,0,2*Math.PI);ctx.fill()}
+ }
+ $('actual').textContent=r.memberError.toFixed(2);$('distance').textContent=r.distance.toFixed(2);$('correction').textContent=r.correction.toFixed(2);
+ $('clock').textContent=(r.ms/1000).toFixed(2)+' / '+(end/1000).toFixed(2)+' s';
+ $('info').textContent='Frame '+r.seq+' · Bounded XY '+r.bounded.map(x=>x.toFixed(2)).join(', ')+' · Receipt gap '+r.skew+' ms';
+}
+let token;
+function pause(){cancelAnimationFrame(token);token=null;$('play').textContent='Play'}
+$('play').onclick=()=>{
+ if(token)return pause();
+ const start=performance.now()-(+slider.value===end?0:+slider.value);
+ $('play').textContent='Pause';
+ function tick(now){slider.value=now-start;draw();if(+slider.value>=end)pause();else token=requestAnimationFrame(tick)}
+ token=requestAnimationFrame(tick);
+};
+$('peak').onclick=()=>{pause();slider.value=peak;draw()};
+slider.oninput=()=>{pause();draw()};window.onresize=draw;draw();
+</script></html>

@@ -59,10 +59,14 @@ inline bool formationTest(){
     }
     return true;
 }
-inline const char* formationReading(HANDLE h,uintptr_t base,const SelectedObject& member,
-                                   const SelectedObject& team,const Vec& destination){
+struct FormationSample {
+    Vec offset{},jiggle{};
+    float yaw{},memberYaw{};
+};
+inline const char* sampleFormation(HANDLE h,uintptr_t base,const SelectedObject& member,
+                                   const SelectedObject& team,FormationSample& sample){
     uintptr_t data{},vt{},check{};uint32_t id{};
-    Vec offset{},jiggle{};float yaw{},memberYaw{};
+    auto& [offset,jiggle,yaw,memberYaw]=sample;
     if(!selectionRead(h,member.address,0xa8,data)||!selectionRead(h,data,0,vt)||
        vt!=base+0x8998b0)return "locomotor";
     if(!selectionRead(h,data,0x114,offset)||!selectionRead(h,data,0x12c,jiggle)||
@@ -73,6 +77,13 @@ inline const char* formationReading(HANDLE h,uintptr_t base,const SelectedObject
        !selectionRead(h,team.address,0x50,id)||id!=team.id)return "changed";
     for(float x:{yaw,memberYaw,offset[0],offset[1],jiggle[0],jiggle[1]})
         if(!std::isfinite(x)||std::abs(x)>10000)return "range";
+    return nullptr;
+}
+inline const char* formationReading(HANDLE h,uintptr_t base,const SelectedObject& member,
+                                   const SelectedObject& team,const Vec& destination){
+    FormationSample sample{};
+    if(auto reason=sampleFormation(h,base,member,team,sample))return reason;
+    const auto& [offset,jiggle,yaw,memberYaw]=sample;
     FormationFrame frame(yaw);
     auto slot=frame.local(member.position,team.position);
     auto proposed=frame.local(destination,team.position);

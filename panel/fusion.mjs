@@ -1,4 +1,4 @@
-import {ground,delta,length,fit,project,degrees,viewRotation,wrap} from './fusion.mjs';
+import {ground,delta,length,fit,project,degrees,viewRotation,wrap,formationPreview} from './fusion.mjs';
 const $=id=>document.getElementById(id), sides=['foc','bf2'], colors=['#62d6ed','#ffb867'];
 const num=(n,k=2)=>Number.isFinite(n)?n.toFixed(k):'—', xyz=p=>p?p.map(x=>num(x)).join('   '):'—';
 const rows={foc:[],bf2:[]}, latest={}, traces={}, origin={};
@@ -7,12 +7,12 @@ for(const side of sides){
   const host=side==='foc';
   $(side).innerHTML='<div class="bar"><h2>'+(host?'Forces of Corruption':'Battlefront II')+'</h2><span class="status"></span></div><dl></dl><canvas></canvas><div class="bar"><small>'+(host?'X / Y · Z UP':'−X / Z · Y UP')+'</small><span class="muted"></span></div>';
 }
-function plot(canvas,paths,heading=null,color='#fff'){
+function plot(canvas,paths,heading=null,color='#fff',slot=null){
   const w=canvas.clientWidth,h=canvas.clientHeight,r=devicePixelRatio;
   canvas.width=w*r;canvas.height=h*r;
   const ctx=canvas.getContext('2d');ctx.scale(r,r);
   const points=paths.flatMap(p=>p.line);
-  const radius=Math.max(1,...points.map(([x,y])=>Math.max(Math.abs(x),Math.abs(y))));
+  const radius=Math.max(1,slot?72+length(slot):0,...points.map(([x,y])=>Math.max(Math.abs(x),Math.abs(y))));
   const grid=10**Math.floor(Math.log10(radius/2)),step=grid*(radius/grid>6?2:1);
   const scale=(Math.min(w,h)/2-14)/radius;
   ctx.translate(w/2,h/2);
@@ -20,6 +20,10 @@ function plot(canvas,paths,heading=null,color='#fff'){
     ctx.strokeStyle=i?'#172635':'#344456';ctx.beginPath();
     for(const a of [i,-i]){ctx.moveTo(a,-h/2);ctx.lineTo(a,h/2);ctx.moveTo(-w/2,a);ctx.lineTo(w/2,a)}
     ctx.stroke();
+  }
+  if(slot){
+    ctx.save();ctx.setLineDash([4,5]);ctx.strokeStyle='#708195';
+    ctx.beginPath();ctx.arc(slot[0]*scale,-slot[1]*scale,72*scale,0,Math.PI*2);ctx.stroke();ctx.restore();
   }
   for(const {line,color} of paths){
     if(!line.length)continue;
@@ -49,6 +53,10 @@ function setModel(m,label){
   $('scale').value=+m.scale.toPrecision(8);$('angle').value=+degrees(m.angle).toFixed(5);
 }
 $('anchor').onclick=mark;
+$('rts').onclick=()=>{
+  reference=null;
+  setModel({scale:5.251088,angle:model.angle},'RTS speed estimate · provisional');
+};
 $('walk').onclick=()=>{
   reference=null;
   setModel({scale:5.94,angle:model.angle},'Walk speed estimate · provisional');
@@ -112,7 +120,18 @@ function render(data){
   $('fit').disabled=!paired||!fit(h,g);
   $('mode').textContent=(paired?'Starts marked · ':h&&g?'Independent starts · ':'')+mode.toUpperCase();
   $('summary').textContent=h&&g?'FoC Δ '+num(length(h))+' · BF2 Δ '+num(length(g))+' · Projected XY '+xyz(project(g,model))+' · Endpoint gap '+num(length(delta(h,project(g,model))))+' FoC units':'Select and deploy both soldiers to compare displacement.';
-  $('grid').textContent=plot($('overlay'),[{line:traces.foc,color:colors[0]},{line:traces.bf2.map(p=>project(p,model)),color:colors[1]}])+' FoC units / grid';
+  const preview=paired && formationPreview(origin,latest.foc,latest.bf2,model);
+  const slot=preview ? delta(preview.slot,origin.foc.position) : null;
+  const paths=[{line:traces.foc,color:colors[0]},{line:traces.bf2.map(p=>project(p,model)),color:colors[1]}];
+  if(preview){
+    const relative=p=>delta(p,origin.foc.position);
+    if(preview.limited)paths.push({line:[relative(preview.target),relative(preview.bounded)],color:'#92e3b5'});
+    $('world').textContent='FoC target '+xyz(preview.target)+' · Slot distance '+num(preview.distance)+
+      ' / 72 · '+(preview.limited?'Boundary XY '+xyz(preview.bounded)+' · Excess '+num(preview.correction):'Inside radius')+
+      ' · Soldier to slot '+num(preview.memberError);
+  }else $('world').textContent=paired?'Preview unavailable. Check slot, team and receipt gap (≤100 ms).':
+    'Mark both starts with a valid formation slot to preview a FoC world position.';
+  $('grid').textContent=plot($('overlay'),paths,null,'#fff',slot)+' FoC units / grid';
 }
 async function update(){
   if(stopped)return;
@@ -125,7 +144,8 @@ async function update(){
     for(const s of sides){
       for(const a of data[s]){
         const prev=rows[s].at(-1);
-        if(!a.position || prev && (prev.id!==a.id || a.seq!==prev.seq+1 || a.t-prev.t>500)){
+        if(!a.position || prev && (prev.id!==a.id || a.seq!==prev.seq+1 || a.t-prev.t>500) ||
+           (paired && s==='foc' && a.slot && a.slot.team!==origin.foc.slot?.team)){
           paired=false;origin[s]=null;traces[s]=[];
         }
         if(a.position){

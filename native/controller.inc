@@ -1,5 +1,6 @@
 // FoC x64, build pinned by watch-foc-camera.ps1. No calls into the game.
 #include "soldier_keys.hpp"
+#include "movement.hpp"
 #pragma comment(lib,"user32.lib")
 // Only one controller stream per FoC process can offer F8 entry.
 // A named event lives only while its owner holds the handle.
@@ -96,6 +97,15 @@ int controllerWatch(HANDLE h,uintptr_t base,bool stream=false){
             else if(auto target=tracked.update(root,objects)){
                 std::cout<<target->id<<std::setprecision(9);
                 for(float v:target->position)std::cout<<" "<<v;
+                for(const auto& team:objects){
+                    if(team.owner!=root.player || team.typeName!="STORMTROOPER_TEAM" ||
+                       !containsMember(h,team.address,target->address))continue;
+                    FormationSample sample{};
+                    if(sampleFormation(h,base,*target,team,sample))continue;
+                    const auto slot=FormationFrame(sample.yaw).world(sample.offset,team.position);
+                    std::cout<<" "<<team.id<<" "<<slot[0]<<" "<<slot[1];
+                    break;
+                }
             }else std::cout<<(objects.empty()?"empty":"no-match");
             std::cout<<"\n";
         }

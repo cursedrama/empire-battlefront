@@ -6,7 +6,15 @@ The goal is to fight a real-time strategy battle in Empire at War, select an inf
 
 Inspired by [Minecraft Ring](https://github.com/siddoff/Minecraft-Ring), Empire Battlefront aims to connect the two original Windows game engines through a compatibility layer.
 
-> **16 December 2026** · [Third-person soldier control](#control-a-soldier) works in offline Forces of Corruption land battles. The [unified telemetry dashboard](docs/battlefront-roadmap.md#unified-telemetry-dashboard) reads both games and previews ground alignment. Cross-engine control remains planned.
+> **17 December 2026** · [Third-person soldier control](#control-a-soldier) works in offline Forces of Corruption land battles. The [unified telemetry dashboard](docs/battlefront-roadmap.md#unified-telemetry-dashboard) reads both games and previews ground alignment. Cross-engine control remains planned.
+
+## Fusion 2 progress
+
+The [movement replay](docs/battlefront-roadmap.md#fusion-2-movement-replay) maps BF2 soldier movement onto FoC formation slots. The preview respects the measured 72-unit slot radius. Calibration remains provisional across maps and headings.
+
+FoC suspends simulation when BF2 takes focus. The [real-time scheduling fixture](docs/battlefront-roadmap.md#real-time-scheduling-fixture) reads both games and counts ticks in a separate process. In the live trial it averaged 29.92 and 29.97 Hz during play and counted zero ticks during Pause Battle. FoC itself advanced zero simulation frames throughout those BF2 intervals.
+
+See the [pause comparisons](docs/battlefront-roadmap.md#pause-persistence-across-focus-switches) and [next experiment](PROGRESS.md#where-to-resume) for the evidence and remaining work.
 
 ## What works today
 
